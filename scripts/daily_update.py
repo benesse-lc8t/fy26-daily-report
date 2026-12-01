@@ -190,9 +190,16 @@ def six_checks(prev, new):
         qa, qb = month_total(prev, m, 'qty'), month_total(new, m, 'qty')
         if abs(a - b) > 0.5 or qa != qb:
             changed.append({'month': m, 'amt': [round(a), round(b)], 'qty': [qa, qb]})
-    items['3_prior'] = {'months': prior, 'changed': changed}
-    if changed:
-        stops.append('前月彙總有變動：' + '、'.join(c['month'] for c in changed))
+    # Late status changes for the month just closed are normal in the first days of a new month
+    # (Shopee order status settles around T+2). Within the first 10 days, a change to that month only
+    # warns when it stays under the daily retro limit; anything else still stops.
+    last_prior = prior[-1] if prior else None
+    early = bool(nl) and int(nl[8:10]) <= 10
+    tolerated = [c for c in changed if early and c['month'] == last_prior and abs(c['amt'][1] - c['amt'][0]) <= RETRO_DAY_LIMIT]
+    items['3_prior'] = {'months': prior, 'changed': changed, 'tolerated': [c['month'] for c in tolerated]}
+    hard = [c for c in changed if c not in tolerated]
+    if hard:
+        stops.append('前月彙總有變動：' + '、'.join(c['month'] for c in hard))
 
     # 4 無日期列
     nd = collections.Counter(f"{r['month']}/{r['ch']}/{r['biz']}" for r in new['actualRows'] if not r.get('date'))
