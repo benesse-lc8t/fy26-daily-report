@@ -121,17 +121,19 @@
 
   /* Column 1: blue pill (main tabs) */
   nav.tabs .tab-col-1{display:flex;flex-direction:column;gap:6px}
-  nav.tabs .tab-col-1 .tab-btn{background:#E0F2FE;color:var(--secondary);border:none;border-radius:7px;padding:8px 12px;font-size:var(--fs-base);font-weight:500;cursor:pointer;transition:all .15s;font-family:inherit;text-align:left;width:100%}
-  nav.tabs .tab-col-1 .tab-btn:hover{background:#BAE6FD}
+  /* 2026-12-02 UX：未選中的按鈕不填色（一整排色塊太吵），只在滑過與選中時上色 */
+  nav.tabs .tab-col-1 .tab-btn{background:transparent;color:var(--secondary);border:none;border-radius:7px;padding:8px 12px;font-size:var(--fs-base);font-weight:500;cursor:pointer;transition:all .15s;font-family:inherit;text-align:left;width:100%}
+  nav.tabs .tab-col-1 .tab-btn:hover{background:#E0F2FE}
   nav.tabs .tab-col-1 .tab-btn.active{background:#0284C7;color:#fff;font-weight:600}
   nav.tabs .tab-col-1 .tab-btn.active:hover{background:#0284C7;color:#fff}
 
   /* Column 2: rose pill (business / channel tabs) */
   nav.tabs .tab-col-2{display:flex;flex-direction:column;gap:6px}
-  nav.tabs .tab-col-2 .tab-btn{background:#FFF1F2;color:var(--rose-text);border:none;border-radius:7px;padding:7px 12px;font-size:var(--fs-base);font-weight:500;cursor:pointer;transition:all .15s;font-family:inherit;text-align:left;width:100%}
-  nav.tabs .tab-col-2 .tab-btn:hover{background:#FFE4E6}
-  nav.tabs .tab-col-2 .tab-btn.active{background:#E11D48;color:#fff;font-weight:600}
-  nav.tabs .tab-col-2 .tab-btn.active:hover{background:#E11D48;color:#fff}
+  /* 事業別／管道：原本粉紅＋紅，和「落後」的紅色燈號撞色 → 改靛藍（2026-12-02 UX） */
+  nav.tabs .tab-col-2 .tab-btn{background:transparent;color:#3730A3;border:none;border-radius:7px;padding:7px 12px;font-size:var(--fs-base);font-weight:500;cursor:pointer;transition:all .15s;font-family:inherit;text-align:left;width:100%}
+  nav.tabs .tab-col-2 .tab-btn:hover{background:#EEF2FF}
+  nav.tabs .tab-col-2 .tab-btn.active{background:#4F46E5;color:#fff;font-weight:600}
+  nav.tabs .tab-col-2 .tab-btn.active:hover{background:#4F46E5;color:#fff}
 
   /* Column 3: gray */
   nav.tabs .tab-col-3{display:flex;flex-direction:column;gap:6px}
@@ -381,6 +383,10 @@
   .kpi-card .rate-cell.rate-pace .rate{font-size:var(--fs-lg)}
   .kpi-card .rate-cell.rate-pace .rate-lbl{font-style:normal;color:var(--secondary)}
   .kpi-card .kpi-note{margin-top:9px;font-size:var(--fs-xs);line-height:1.45;color:var(--secondary)}
+  .kpi-card .kpi-help summary{cursor:pointer;color:var(--muted);font-weight:600;list-style:none;user-select:none}
+  .kpi-card .kpi-help summary::-webkit-details-marker{display:none}
+  .kpi-card .kpi-help summary:hover{color:var(--accent)}
+  .kpi-card .kpi-help[open] summary{margin-bottom:4px}
   @media(max-width:640px){ .kpi-card .rate-row.dual .rate{font-size:var(--fs-lg)}
                            .kpi-card .rate-cell.rate-pace .rate{font-size:var(--fs-lg)} }
 
@@ -2468,12 +2474,22 @@ function rateClass(b, a){
   return "bad";
 }
 
-// 達成率セルをバッジ（pill 形）で描画
-function rateCellHTML(b, a){
+// 依時間進度判斷燈號（2026-12-02 UX 調整）：達成率對「目標全額」在年中／月初本來就到不了 100%，
+// 一律標紅會變成整片警示。有「已過期間目標」eb 時改用 實績 ÷ eb：≥100 綠、≥90 琥珀、其餘紅。
+function paceStatus(a, eb){
+  if(!(eb > 0)) return null;
+  const p = a / eb * 100;
+  return { pct: p, cls: p >= 100 ? 'good' : (p >= 90 ? 'warn' : 'bad') };
+}
+
+// 達成率セルをバッジ（pill 形）で描画。eb（已過期間目標）があれば時間進度で色分け
+function rateCellHTML(b, a, eb){
   if(b <= 0) return '<td class="rate na">—</td>';
   const r = a/b*100;
-  const cls = r >= 100 ? 'good' : 'bad';
-  return `<td class="rate"><span class="rate-badge ${cls}">${r.toFixed(1)}%</span></td>`;
+  const ps = paceStatus(a, eb);
+  const cls = ps ? ps.cls : (r >= 100 ? 'good' : 'bad');
+  const tip = ps ? ` title="對時間進度 ${ps.pct.toFixed(1)}%（實績 ÷ 到目前為止應達成的目標）"` : '';
+  return `<td class="rate"><span class="rate-badge ${cls}"${tip}>${r.toFixed(1)}%</span></td>`;
 }
 
 /* ---------- Month selector ---------- */
@@ -2564,10 +2580,11 @@ function renderOverallKPIs(){
     { key:'yoy',    label:'前年同期', value:sumFrom(STATE.fy25,     'amount','all','all',months), active:active==='yoy' },
   ].filter(b => b.value != null);
 
+  const fracOf = (months, full) => { if(isYoY() || !(full > 0)) return null; const be = bgtElapsed('all','all', months); return be != null ? be / full : null; };
   document.getElementById("kpi-year").innerHTML  = kpiCardHTML("FY26 年間", "全年（4月〜3月）",
-      yearBudget, yearActual, null, mkBases(MONTHS));
+      yearBudget, yearActual, null, mkBases(MONTHS), false, fracOf(MONTHS, yearBudget));
   document.getElementById("kpi-month").innerHTML = kpiCardHTML("當月", m,
-      monthBudget, monthActual, mkPace([m], monthActual, '當月'), mkBases([m]), !hasActualData(m));
+      monthBudget, monthActual, mkPace([m], monthActual, '當月'), mkBases([m]), !hasActualData(m), fracOf([m], monthBudget));
   // 預購認列是一次性的金額：當月卡片另外列出不含時的達成率（使用者 2026-11-05：11 月要分開看含與不含圖鑑）
   const recog = isYoY() ? 0 : poRecognizedAmt(m);
   if(recog > 0){
@@ -2578,7 +2595,7 @@ function renderOverallKPIs(){
   }
   document.getElementById("kpi-cum").innerHTML   = kpiCardHTML("累計", `4月〜${m}（${cumMonths.length}個月）`,
       cumBudget, cumActual,
-      mkPace(cumMonths, cumActual, `${cumMonths.length}個月`), mkBases(cumMonths));
+      mkPace(cumMonths, cumActual, `${cumMonths.length}個月`), mkBases(cumMonths), false, fracOf(cumMonths, cumBudget));
 
   // 全社當月の時間進度バナー（KPI 3枚の下、全幅）
   renderPaceBanner(m, monthBudget, monthActual);
@@ -2589,10 +2606,16 @@ function renderOverallKPIs(){
 // noData=true：該月尚無實績（例如每月 1 號上午，新月份資料還沒匯入）。
 // 下方「事業別／管道別達成率」表的當月欄位本來就會顯示「—」，
 // KPI 卡若仍顯示 0 / 0.0%，同一個畫面會出現兩種說法。
-function kpiCardHTML(label, sub, budget, actual, pace, bases, noData){
+function kpiCardHTML(label, sub, budget, actual, pace, bases, noData, frac){
   const unit = '<span style="font-size:var(--fs-lg);color:var(--muted);font-weight:500">萬</span>';
+  // frac＝已過期間占比（已過期間目標 ÷ 目標全額）：燈號看「達成率 ÷ 時間占比」，不看是否到 100%（2026-12-02 UX）
+  const tone = p => p >= 100 ? 'good' : (p >= 90 ? 'warn' : 'bad');
   const row = (lbl, pct, extraCls) => {
-    const cls = (pct == null || !isFinite(pct)) ? 'na' : (pct >= 100 ? 'good' : 'bad');
+    const isPace = extraCls === 'rate-pace';
+    const cls = (pct == null || !isFinite(pct)) ? 'na'
+      : isPace ? tone(pct)
+      : (frac > 0 && frac < 1) ? tone(pct / frac)
+      : (pct >= 100 ? 'good' : 'bad');
     const txt = (pct == null || !isFinite(pct)) ? '—' : pct.toFixed(1) + '%';
     return `<div class="rate-cell${extraCls ? ' ' + extraCls : ''}">`
          + `<div class="rate-lbl">${lbl}</div><div class="rate ${cls}">${txt}</div></div>`;
@@ -2602,9 +2625,11 @@ function kpiCardHTML(label, sub, budget, actual, pace, bases, noData){
                          b.active ? 'rate-active' : ''))
     : [row(rateLabel(), (noData || !(budget > 0)) ? null : actual / budget * 100, 'rate-active')];
   if(!noData && pace && pace.pct != null && isFinite(pace.pct)) cells.push(row('對時間進度達成率', pace.pct, 'rate-pace'));
+  // 長說明收進可展開的「ⓘ 達成率怎麼看」，卡片平常只留數字（2026-12-02 UX）
   const note = noData
     ? `<div class="kpi-note">※ ${sub} 尚無實績資料，達成率不予顯示。</div>`
-    : ((pace && pace.note) ? `<div class="kpi-note">${pace.note}</div>` : '');
+    : ((pace && pace.note) ? `<details class="kpi-note kpi-help"><summary>ⓘ 達成率怎麼看</summary><div>${pace.note}
+        燈號：綠＝跟上或超前時間進度；琥珀＝落後 10% 以內；紅＝落後超過 10%。</div></details>` : '');
   const actCell = noData
     ? `<span class="v na">—</span>`
     : `<span class="v">${fmtAmt(actual)} ${unit}</span>`;
@@ -2686,7 +2711,12 @@ function estimateTargetForDates(biz, ch, selectedDates, src){
 function renderPrevDayTab(){
   if(!STATE.budget) return;
   destroyCharts();
-  if(!STATE.prevDaySelected)  STATE.prevDaySelected  = new Set();
+  // 第一次打開就選好「最新資料日」（2026-12-02 UX：原本一進來是空白，要自己勾）。之後使用者清除就維持空白
+  if(!STATE.prevDaySelected){
+    let last = '';
+    for(const r of (STATE.actualRows || [])){ const iso = dateToISO(r.date); if(iso && iso > last) last = iso; }
+    STATE.prevDaySelected = new Set(last ? [last] : []);
+  }
   if(!STATE.prevDayBizFilter) STATE.prevDayBizFilter = new Set(BIZ_LIST_TOTAL);
   if(!STATE.prevDayChFilter)  STATE.prevDayChFilter  = new Set(CHANNEL_LIST);
   if(!STATE.prevDayStackBy)   STATE.prevDayStackBy   = 'ch';
@@ -3696,7 +3726,9 @@ function renderRateTable(tableId, dimLabel, dims, dimType, fixedFilter){
   for(let i=0;i<3;i++) html += `<th class="l2">${targetLabelTH()}</th><th class="l2">實績</th><th class="l2">${rateLabelTH()}</th>`;
   html += `</tr></thead><tbody>`;
 
-  let yT={b:0,a:0}, mT={b:0,a:0}, cT={b:0,a:0};
+  let yT={b:0,a:0,e:0}, mT={b:0,a:0,e:0}, cT={b:0,a:0,e:0};
+  // 已過期間目標（時間進度燈號用）；前年比模式沒有目標概念 → 照舊
+  const elapsed = (biz, ch, months) => isYoY() ? null : bgtElapsed(biz, ch, months);
   for(const d of dims){
     const biz = dimType === 'biz' ? d : fixedFilter;
     const ch  = dimType === 'ch'  ? d : fixedFilter;
@@ -3707,27 +3739,29 @@ function renderRateTable(tableId, dimLabel, dims, dimType, fixedFilter){
     const ma = act(biz, ch, m);
     const cb = sumOver(biz, ch, cumMonths, bgt);
     const ca = sumOver(biz, ch, cumMonths, act);
+    const ye = elapsed(biz, ch, MONTHS), me = elapsed(biz, ch, [m]), ce = elapsed(biz, ch, cumMonths);
 
     yT.b+=yb; yT.a+=ya; mT.b+=mb; mT.a+=ma; cT.b+=cb; cT.a+=ca;
+    yT.e+=(ye||0); mT.e+=(me||0); cT.e+=(ce||0);
 
     const monthHasData = hasActualData(m);
 
     html += `<tr>`;
     html += `<td class="dim">${d}</td>`;
-    html += `<td>${fmtAmt(yb)}</td><td>${fmtAmt(ya)}</td>${rateCellHTML(yb,ya)}`;
+    html += `<td>${fmtAmt(yb)}</td><td>${fmtAmt(ya)}</td>${rateCellHTML(yb,ya,ye)}`;
     html += `<td>${fmtAmt(mb)}</td>`;
-    html += monthHasData ? `<td>${fmtAmt(ma)}</td>${rateCellHTML(mb,ma)}` : `<td class="na">—</td><td class="na">—</td>`;
-    html += `<td>${fmtAmt(cb)}</td><td>${fmtAmt(ca)}</td>${rateCellHTML(cb,ca)}`;
+    html += monthHasData ? `<td>${fmtAmt(ma)}</td>${rateCellHTML(mb,ma,me)}` : `<td class="na">—</td><td class="na">—</td>`;
+    html += `<td>${fmtAmt(cb)}</td><td>${fmtAmt(ca)}</td>${rateCellHTML(cb,ca,ce)}`;
     html += `</tr>`;
   }
   // 合計行
   const monthHasData = hasActualData(m);
   html += `<tr class="total">`;
   html += `<td class="dim">合計</td>`;
-  html += `<td>${fmtAmt(yT.b)}</td><td>${fmtAmt(yT.a)}</td>${rateCellHTML(yT.b,yT.a)}`;
+  html += `<td>${fmtAmt(yT.b)}</td><td>${fmtAmt(yT.a)}</td>${rateCellHTML(yT.b,yT.a,yT.e)}`;
   html += `<td>${fmtAmt(mT.b)}</td>`;
-  html += monthHasData ? `<td>${fmtAmt(mT.a)}</td>${rateCellHTML(mT.b,mT.a)}` : `<td class="na">—</td><td class="na">—</td>`;
-  html += `<td>${fmtAmt(cT.b)}</td><td>${fmtAmt(cT.a)}</td>${rateCellHTML(cT.b,cT.a)}`;
+  html += monthHasData ? `<td>${fmtAmt(mT.a)}</td>${rateCellHTML(mT.b,mT.a,mT.e)}` : `<td class="na">—</td><td class="na">—</td>`;
+  html += `<td>${fmtAmt(cT.b)}</td><td>${fmtAmt(cT.a)}</td>${rateCellHTML(cT.b,cT.a,cT.e)}`;
   html += `</tr>`;
   html += `</tbody>`;
   document.getElementById(tableId).innerHTML = html;
@@ -6672,7 +6706,8 @@ function poLedgerNote(rule){
 function poRenderBanner(){
   const slot = document.getElementById('po-banner-slot');
   if(!slot) return;
-  const rules = poRules();
+  // 已認列的預購只在認列月份顯示橫幅（12 月起不再掛著「點讀圖鑑已重新上架」，2026-12-02 UX）
+  const rules = poRules().filter(rule => !poIsRecognized(rule) || rule.recognizeMonth === STATE.selectedMonth);
   if(!rules.length){ slot.innerHTML = ''; return; }
   const today = poToday();
   slot.innerHTML = rules.map(rule => {
