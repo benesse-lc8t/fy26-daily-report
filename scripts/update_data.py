@@ -217,6 +217,10 @@ def build_holiday_info(wb):
                             'refs': e.get('refs', [])} | ({'nonWorking': True} if e.get('nonWorking') else {})
     return [items[k] for k in sorted(items)]
 
+# 明確凍結的月份：主檔的這些月份分頁一律不讀，沿用 data.json（2026-12-02：11 月樞紐重建後版面不同，她要最快的做法）
+FROZEN_MONTHS = {'11月'}
+
+
 def main(excel_path):
     print(f'Loading {excel_path} …')
     wb = openpyxl.load_workbook(excel_path, data_only=True, read_only=True)
@@ -227,6 +231,10 @@ def main(excel_path):
 
     for sheet_name in wb.sheetnames:
         sname = sheet_name.strip()
+        mfz = re.match(r'^\d{2}(\d{2})', sname)
+        if mfz and f'{int(mfz.group(1))}月' in FROZEN_MONTHS and (SHEET_RE_DIGI.match(sname) or SHEET_RE.match(sname)):
+            print(f'  {sheet_name}: 略過（{int(mfz.group(1))}月已凍結，沿用 data.json）')
+            continue
 
         # --- WEB數位典藏 sheets: <YYMM>WEB數位典藏 ---
         md = SHEET_RE_DIGI.match(sname)
