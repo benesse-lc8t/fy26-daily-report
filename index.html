@@ -6301,20 +6301,21 @@ function renderKolTab(){
   const NAMEW = 168;
   html += '<div class="card"><h2>KOL 檔期時間軸（甘特圖）</h2>';
   html += `<div style="font-size:var(--fs-xs);color:var(--muted);margin-bottom:10px">色塊＝檔期期間，長度＝天數，數字＝該檔期歸屬 KOL 通路業績（萬）。顏色代表事業別。虛線框＝尚未開始（實績至 ${lastLbl}）。</div>`;
-  html += `<div style="position:relative;overflow-x:auto">`;
+  // 凍結窗格（2026-12-02 使用者要求）：框內上下捲動時月份列固定在上方、左右捲動時 KOL 名稱固定在左側
+  html += `<div style="position:relative;overflow:auto;max-height:72vh">`;
   html += `<div style="min-width:720px;position:relative">`;
   // gridline overlay
-  html += `<div style="position:absolute;left:${NAMEW}px;right:0;top:22px;bottom:0;pointer-events:none">`;
+  html += `<div style="position:absolute;left:${NAMEW}px;right:0;top:26px;bottom:0;pointer-events:none">`;
   for(const t of monthTicks){
     html += `<div style="position:absolute;left:${t.left}%;top:0;bottom:0;border-left:1px dashed var(--border)"></div>`;
   }
   html += `</div>`;
   // header row (month labels)
-  html += `<div style="display:flex;height:22px;align-items:flex-end">`;
-  html += `<div style="width:${NAMEW}px;flex-shrink:0"></div>`;
-  html += `<div style="flex:1;position:relative">`;
+  html += `<div style="display:flex;height:26px;align-items:flex-end;position:sticky;top:0;z-index:3;background:var(--card);border-bottom:1px solid var(--border)">`;
+  html += `<div style="width:${NAMEW}px;flex-shrink:0;position:sticky;left:0;z-index:4;background:var(--card);height:100%"></div>`;
+  html += `<div style="flex:1;position:relative;height:100%">`;
   for(const t of monthTicks){
-    html += `<div style="position:absolute;left:${t.left}%;font-size:var(--fs-xs);font-weight:700;color:#0C4A6E;padding-left:4px">${t.label}</div>`;
+    html += `<div style="position:absolute;left:${t.left}%;bottom:4px;font-size:var(--fs-xs);font-weight:700;color:#0C4A6E;padding-left:4px">${t.label}</div>`;
   }
   html += `</div></div>`;
   // campaign rows (chronological)
@@ -6331,7 +6332,7 @@ function renderKolTab(){
     const note = pending ? tip : (c.st.key === 'live' ? '進行中' : '');
     const noteRight = left + width < 85;
     html += `<div style="display:flex;align-items:center;height:30px;border-bottom:1px solid #F1F5F9">`;
-    html += `<div style="width:${NAMEW}px;flex-shrink:0;font-size:var(--fs-xs);color:#334155;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;padding-right:8px" title="${c.kol}（${c.biz}）">
+    html += `<div style="width:${NAMEW}px;flex-shrink:0;font-size:var(--fs-xs);color:#334155;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;padding-right:8px;position:sticky;left:0;z-index:2;background:var(--card);align-self:stretch;display:flex;align-items:center" title="${c.kol}（${c.biz}）">
       <span style="display:inline-block;width:8px;height:8px;border-radius:2px;background:${color};margin-right:5px;vertical-align:middle"></span>${nameShort}</div>`;
     html += `<div style="flex:1;position:relative;height:100%">`;
     html += `<div style="position:absolute;left:${left}%;width:${width}%;top:6px;height:18px;box-sizing:border-box;${pending ? `border:1.5px dashed ${color};background:transparent` : `background:${color}`};border-radius:3px;display:flex;align-items:center;justify-content:flex-end;min-width:2px" title="${c.kol}｜${c.biz}｜${c.start}〜${c.end}｜${tip}">
