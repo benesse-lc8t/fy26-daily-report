@@ -322,6 +322,33 @@ def main(excel_path):
 
         print(f'  {sheet_name}: {kept} rows kept, {skip_zero} zero-amt skipped')
 
+    # 已結束月份的凍結（2026-12-02 使用者決定）：她可以刪掉結束月份的樞紐或分頁。
+    # 某個「當月以前」的月份＋分頁種類在主檔讀不到任何列時，沿用 data.json 既有的列。
+    # 還有樞紐的月份照常重讀（月初的取消單仍會反映）；當月讀不到時不凍結，由 check_source 擋下。
+    def src_kind(r):
+        if r.get('biz') == '數位典藏' and r.get('date'):
+            return 'DIGI'
+        return {'WEB': 'WEB&KOL', 'KOL': 'WEB&KOL'}.get(r['ch'], r['ch'])
+    src_month = lambda r: r.get('orderMonth') or r['month']
+    real_dates = [r['date'] for r in actual_rows if r.get('date') and not r.get('preorderId')]
+    if real_dates:
+        cur_month = f'{int(max(real_dates)[5:7])}月'
+        try:
+            with open(DATA_JSON, encoding='utf-8') as f:
+                prev_data = json.load(f)
+        except (OSError, ValueError):
+            prev_data = {}
+        parsed = {(src_month(r), src_kind(r)) for r in actual_rows + preorder_rows}
+        carry = defaultdict(list)
+        for r in prev_data.get('actualRows', []):
+            key = (src_month(r), src_kind(r))
+            if key[0] in MONTHS and MONTHS.index(key[0]) < MONTHS.index(cur_month) and key not in parsed:
+                carry[key].append(r)
+        for (m, k), rows in sorted(carry.items(), key=lambda x: (MONTHS.index(x[0][0]), x[0][1])):
+            actual_rows.extend(rows)
+            print(f'  凍結：{m} {k}（主檔已無資料，沿用 data.json {len(rows)} 列、'
+                  f'{sum(r["amt"] for r in rows):,.0f} 元）')
+
     # 認列日的資料還沒進來就先不認列：否則實績最後日期會跳到認列日，
     # 前日、時間進度、檔期狀態都會以為那天已經過了。
     last_real = max((r['date'] for r in actual_rows if r.get('date') and not r.get('preorderId')), default='')

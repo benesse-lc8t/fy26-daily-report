@@ -208,7 +208,8 @@ def main():
         found[s] = sheet_last_date(wb[sn])
 
     rerun, ask, bad, missing_sheets = [], [], [], []
-    for prefix, month_start, want, want_tm in targets:
+    for ti, (prefix, month_start, want, want_tm) in enumerate(targets):
+        prior = ti > 0           # 上個月：樞紐或分頁被刪掉時，ETL 會凍結沿用 data.json（2026-12-02）
         for suf in SHEET_SUFFIXES:
             name = prefix + suf
             want_s = want_tm if suf in WORKDAY_ONLY else want
@@ -216,6 +217,10 @@ def main():
                 print(f'{GREEN}✓ {pad(name)} 本月還沒有工作日，不檢查{OFF}')
                 continue
             hit = next((k for k in found if k.replace(' ', '') == name.replace(' ', '')), None)
+            if hit is None or found[hit] is None:
+                if prior:
+                    print(f'{YEL}· {pad(name)} 已結束月份沒有資料（樞紐已刪）→ 凍結，沿用儀表板現有資料{OFF}')
+                    continue
             if hit is None:
                 print(f'{YEL}？ {pad(name)} 找不到這個分頁{OFF}')
                 missing_sheets.append(name)
