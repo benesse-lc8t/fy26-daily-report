@@ -682,6 +682,12 @@
 
   /* 說明文字：寬螢幕一行太長很難讀 → 行寬約 90 字、行距放鬆（2026-12-02 UX） */
   .legend{font-size:var(--fs-sm);color:var(--muted);margin-top:8px;line-height:1.6;max-width:90ch}
+  /* 第三輪：長說明只露出第一句，其餘按「完整說明」展開（collapseLongLegends） */
+  .legend .legend-rest{display:none}
+  .legend.open .legend-rest{display:inline}
+  .legend-more-btn{font:inherit;font-size:var(--fs-xs);color:var(--accent);background:none;border:0;padding:0 2px;margin-left:4px;cursor:pointer;text-decoration:underline;text-underline-offset:2px}
+  .legend-more-btn:hover{color:var(--ink)}
+  @media print{.legend .legend-rest{display:inline}.legend-more-btn{display:none}}
 
   .prevday-month-group{margin-bottom:14px}
   .prevday-month-group.collapsed{margin-bottom:6px}
@@ -797,7 +803,8 @@
   .bc-table{width:100%;border-collapse:collapse;table-layout:fixed;font-size:var(--fs-md)}
   .bc-table thead tr{background:var(--stripe)}
   .bc-table th{font-size:var(--fs-base);font-weight:500;color:var(--muted);padding:5px 8px;text-align:right;border-bottom:0.5px solid var(--border);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-  .bc-table th:first-child{text-align:left;width:84px}
+  .bc-table th:first-child{text-align:left;width:124px}
+  .bc-table td:first-child{white-space:nowrap}
   .bc-table td{padding:4px 8px;text-align:right;border-bottom:0.5px solid var(--border-light,#F0F4F8);color:var(--ink);font-variant-numeric:tabular-nums}
   .bc-table td:first-child{text-align:left;color:var(--secondary);font-size:var(--fs-base)}
   .bc-table .row-pri td{font-size:var(--fs-md);font-weight:600}
@@ -813,6 +820,11 @@
   .bc-rate-num.na{color:var(--muted)}
   .bc-rate-track{height:4px;width:44px;background:rgba(0,0,0,.08);border-radius:2px;overflow:hidden}
   .bc-rate-fill{height:100%;border-radius:2px}
+  /* 第三輪：日均目標／累計目標預設收起，toolbar 切換顯示；達成率兩列成一組，上方加分隔線 */
+  .cards-grid:not(.show-tgt) .bc-table .row-tgt{display:none}
+  .bc-table .row-grp td{border-top:1px solid var(--border)}
+  .cards-tgt-toggle{display:inline-flex;align-items:center;gap:6px;font-size:var(--fs-xs);color:var(--secondary);cursor:pointer;user-select:none}
+  .cards-tgt-toggle input{accent-color:var(--accent);width:15px;height:15px;cursor:pointer}
   .bc-foot{font-size:var(--fs-base);color:var(--muted);padding:6px 14px 8px;background:var(--stripe);border-top:0.5px solid var(--border)}
 
   /* ===== 身份客製化（角色標籤 + 選擇器） ===== */
@@ -2736,8 +2748,24 @@ function renderPrevDayTab(){
   }
 }
 
-const PREVDAY_BIZ_COLORS = ['#0284C7','#22C55E','#F59E0B','#A855F7','#EC4899'];
-const PREVDAY_CH_COLORS  = ['#0C4A6E','#0284C7','#7DD3FC','#FBBF24','var(--muted)'];
+/* 全站共用配色（2026-12-02 UI 第三輪）：同一個事業別／管道在每一張圖、每一張卡片都是同一個顏色。
+   顏色跟著「名稱」走，不跟著順序走：篩選掉某些項目時，剩下的顏色不會跟著換。
+   管道依 CHANNEL_LIST 順序（WEB→TM→KOL→EC）驗過色盲區辨度；經代銷用中性灰當「其他」。 */
+const BIZ_COLORS = {
+  '全社':     '#0C4A6E',
+  '學習商品': '#0284C7',
+  '學習周邊': '#D97706',
+  '生活周邊': '#16A34A',
+  'Mirafeel': '#9333EA',
+  '數位典藏': '#DB2777',
+};
+const CH_COLORS = {
+  'WEB':   '#1D4ED8',
+  'TM':    '#D97706',
+  'KOL':   '#0D9488',
+  'EC':    '#C026D3',
+  '經代銷': '#64748B',
+};
 
 function buildDropdownHTML(id, label, options, selectedSet){
   const allSelected = options.length > 0 && options.every(o=>selectedSet.has(o));
@@ -3015,7 +3043,7 @@ function renderPrevDayChart(effBiz, effCh, byBizCh){
   const stackBy  = STATE.prevDayStackBy === 'biz' ? 'biz' : 'ch';
   const bars     = stackBy === 'ch' ? effCh  : effBiz;
   const segments = stackBy === 'ch' ? effBiz : effCh;
-  const colors   = stackBy === 'ch' ? PREVDAY_BIZ_COLORS : PREVDAY_CH_COLORS;
+  const colors   = stackBy === 'ch' ? BIZ_COLORS : CH_COLORS;
 
   if(bars.length === 0 || segments.length === 0){
     return;
@@ -3030,7 +3058,7 @@ function renderPrevDayChart(effBiz, effCh, byBizCh){
       const amt = stackBy === 'ch' ? (byBizCh[seg] ? byBizCh[seg][bar] : 0) : (byBizCh[bar] ? byBizCh[bar][seg] : 0);
       return Math.round(amt || 0);
     }),
-    backgroundColor: chartColor(colors[i % colors.length]),
+    backgroundColor: chartColor(colors[seg] || 'var(--muted)'),
     stack: 'total',
     borderRadius: 3,
   }));
@@ -3074,21 +3102,8 @@ function renderPrevDayChart(effBiz, effCh, byBizCh){
 /* ============================================================
    業績卡片 Tab
    ============================================================ */
-const CARDS_BIZ_COLORS = {
-  '全社':     '#0C4A6E',
-  '學習商品': '#0284C7',
-  '學習周邊': '#D97706',
-  '生活周邊': '#16A34A',
-  'Mirafeel': '#9333EA',
-  '數位典藏': '#DB2777',
-};
-const CARDS_CH_COLORS = {
-  'WEB':   '#0C4A6E',
-  'KOL':   '#0284C7',
-  'EC':    '#0EA5E9',
-  'TM':    '#D97706',
-  '經代銷': '#64748B',
-};
+const CARDS_BIZ_COLORS = BIZ_COLORS;
+const CARDS_CH_COLORS  = CH_COLORS;
 
 /* ============================================================
    月累積預估趨勢（前日業績分頁下方）
@@ -3615,7 +3630,7 @@ function renderOneCard(name, color, subLabel, bizArg, chArg, colDims, colLabel, 
   html += `<td>${fmtV(lastAmt)}</td></tr>`;
 
   // 日均目標
-  html += `<tr class="row-dim"><td>日均目標</td>`;
+  html += `<tr class="row-dim row-tgt"><td>日均目標</td>`;
   cols.forEach(c => { html += `<td>${fmtG(c.daily)}</td>`; });
   html += `<td>${fmtG(dailyTgt)}</td></tr>`;
 
@@ -3625,7 +3640,7 @@ function renderOneCard(name, color, subLabel, bizArg, chArg, colDims, colLabel, 
   html += `<td>${fmtV(monthAct)}</td></tr>`;
 
   // 累計目標
-  html += `<tr class="row-dim"><td>累計目標</td>`;
+  html += `<tr class="row-dim row-tgt"><td>累計目標</td>`;
   cols.forEach(c => { html += `<td>${fmtG(c.cumB)}</td>`; });
   html += `<td>${fmtG(cumBgt)}</td></tr>`;
 
@@ -3635,12 +3650,12 @@ function renderOneCard(name, color, subLabel, bizArg, chArg, colDims, colLabel, 
   html += `<td>${fmtV(cumAct)}</td></tr>`;
 
   // 差異
-  html += `<tr class="row-dim"><td>差　　異</td>`;
+  html += `<tr class="row-dim"><td>累計差異</td>`;
   cols.forEach(c => { html += `<td>${fmtD(c.diff)}</td>`; });
   html += `<td>${fmtD(cumDiff)}</td></tr>`;
 
   // 達成率
-  html += `<tr><td style="font-size:var(--fs-base);color:var(--secondary);padding:3px 8px">達成率</td>`;
+  html += `<tr class="row-grp"><td style="font-size:var(--fs-base);color:var(--secondary);padding:3px 8px">累計達成率</td>`;
   cols.forEach(c => { html += bcRateCell(c.cumA, c.cumB, tpPct); });
   html += bcRateCell(cumAct, cumBgt, tpPct);
   html += `</tr>`;
@@ -3669,16 +3684,21 @@ function renderCardsTab(){
   const timePace  = getTimeProgress(month);
   const viewBy    = STATE.cardsViewBy || 'biz';
   const lastISO   = getLastDayISO();
+  if(STATE.cardsShowTgt === undefined){
+    try { STATE.cardsShowTgt = localStorage.getItem('fy26_cards_show_tgt') === '1'; } catch(e){ STATE.cardsShowTgt = false; }
+  }
+  const showTgt   = !!STATE.cardsShowTgt;
 
   let html = `<div class="card" style="margin-bottom:16px">
     <div class="cards-toolbar">
       <span class="cards-view-lbl">卡片分組依據：</span>
       <button class="cards-view-btn${viewBy==='biz'?' active':''}" data-cards-view="biz">依事業別（內部依管道）</button>
       <button class="cards-view-btn${viewBy==='ch'?' active':''}" data-cards-view="ch">依管道別（內部依事業）</button>
+      <label class="cards-tgt-toggle"><input type="checkbox" id="cards-tgt-toggle"${showTgt ? ' checked' : ''}>顯示目標列（日均目標・累計目標）</label>
       <span class="cards-last-date">最新資料：${lastISO || '-'}　本月：${month}</span>
     </div>
   </div>
-  <div class="cards-grid">`;
+  <div class="cards-grid${showTgt ? ' show-tgt' : ''}">`;
 
   if(viewBy === 'biz'){
     const bizCards = [
@@ -3710,6 +3730,13 @@ function renderCardsTab(){
       renderCardsTab();
     };
   });
+  const tg = panel.querySelector('#cards-tgt-toggle');
+  if(tg) tg.onchange = () => {
+    STATE.cardsShowTgt = tg.checked;
+    try { localStorage.setItem('fy26_cards_show_tgt', tg.checked ? '1' : '0'); } catch(e){}
+    const grid = panel.querySelector('.cards-grid');
+    if(grid) grid.classList.toggle('show-tgt', tg.checked);
+  };
 }
 
 // 達成率テーブル：dim × 9列（年間/当月/累計 × 預算/實績/達成率）
@@ -4023,13 +4050,7 @@ function bizSafe(biz){
   return i >= 0 ? `b${i}` : bizSafe(biz);
 }
 
-const BIZ_SKU_CH_COLORS = {
-  'WEB':   '#0C4A6E',
-  'TM':    '#D97706',
-  'KOL':   '#16A34A',
-  'EC':    '#0EA5E9',
-  '經代銷': 'var(--muted)',
-};
+const BIZ_SKU_CH_COLORS = CH_COLORS;
 
 function getSkuProductList(biz){
   // Build {code→{name,totalAmt}} from actualRows for the given biz
@@ -6243,10 +6264,7 @@ function handPuppetKpiCard(label, sub, classKey, qty, amt){
 /* ============================================================
    Tab: KOL 檔期 × 業績關聯（β版）
    ============================================================ */
-const KOL_BIZ_COLORS = {
-  '學習商品':'#0284C7', '學習周邊':'#22C55E', '生活周邊':'#F59E0B',
-  'Mirafeel':'#A855F7', '數位典藏':'#EC4899',
-};
+const KOL_BIZ_COLORS = BIZ_COLORS;
 function kolBizColor(biz){ return KOL_BIZ_COLORS[biz] || '#64748B'; }
 
 // 檔期期間内の KOL 通路業績を集計（事業別＋日付区間で回推）
@@ -7166,6 +7184,49 @@ function renderTrendChart(s){
 /* ---------- Init ---------- */
 setupImportTab();
 setupConverterTab();
+
+/* 第三輪 UI（2026-12-02）：超過 LEGEND_COLLAPSE_LEN 字的「※」說明，只顯示到第一個句號，
+   其餘收在「完整說明」後面。用節點搬移，不重寫 innerHTML（說明裡若有 id／事件都保留）。
+   各分頁重新渲染時會換掉 legend，所以用 MutationObserver 隨時補做。 */
+const LEGEND_COLLAPSE_LEN = 120;
+function collapseLongLegends(root){
+  (root || document).querySelectorAll('.legend').forEach(el => {
+    if(el.querySelector('.legend-more-btn')) return;
+    if((el.textContent || '').trim().length < LEGEND_COLLAPSE_LEN) return;
+    const nodes = [...el.childNodes];
+    let idx = -1, off = -1;
+    for(let i = 0; i < nodes.length; i++){
+      const n = nodes[i];
+      if(n.nodeType === 3){ const k = n.nodeValue.indexOf('。'); if(k >= 0){ idx = i; off = k; break; } }
+    }
+    if(idx < 0) return;
+    const tail = nodes[idx].nodeValue.slice(off + 1);
+    if(!tail.trim() && idx === nodes.length - 1) return;   // 只有一句，不用收
+    const rest = document.createElement('span');
+    rest.className = 'legend-rest';
+    if(tail) rest.appendChild(document.createTextNode(tail));
+    for(let i = idx + 1; i < nodes.length; i++) rest.appendChild(nodes[i]);
+    nodes[idx].nodeValue = nodes[idx].nodeValue.slice(0, off + 1);
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'legend-more-btn';
+    btn.textContent = '完整說明 ▾';
+    btn.setAttribute('aria-expanded', 'false');
+    btn.onclick = () => {
+      const open = el.classList.toggle('open');
+      btn.textContent = open ? '收起 ▴' : '完整說明 ▾';
+      btn.setAttribute('aria-expanded', open ? 'true' : 'false');
+    };
+    el.appendChild(rest);   // 展開時：第一句＋其餘＋「收起」
+    el.appendChild(btn);
+  });
+}
+(() => {
+  let queued = false;
+  const run = () => { queued = false; collapseLongLegends(document); };
+  new MutationObserver(() => { if(!queued){ queued = true; setTimeout(run, 0); } })   // 不用 rAF：背景分頁會暫停 rAF
+    .observe(document.body, { childList: true, subtree: true });
+})();
 
 // 起動フロー：data.json を最優先で読み込み、無ければ loader タブ
 (async () => {
