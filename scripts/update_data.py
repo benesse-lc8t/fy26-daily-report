@@ -35,6 +35,18 @@ DIGI_PLAN_CODES = {
     '03': ('20250WJ03', '數位典藏3個月'),   # 品號主檔 2026-11-30 新增的方案
 }
 
+# 事業別指定（使用者 2026-12-02 確認）：這些製編不在品號主檔，明細檔會預設成學習周邊。
+# 套用在所有列上，包括凍結月份沿用 data.json 的列。主檔收錄後仍以這裡為準，確認一致再移除。
+BIZ_OVERRIDES = {
+    '20260FXAC': '學習商品',   # 好情緒EQ X品格套組+顏色娃娃扮演組
+    '20250FE01': '學習商品',   # 點讀巧虎
+    '20250FD02': '學習商品',   # 巧虎100感應智慧星
+    '20250FE05': '學習商品',   # 雙語圖鑑-4
+    '20250FA13': '學習商品',   # 活用手冊
+    '20250FD01': '生活周邊',   # 巧虎收納袋
+    '20210PM03': '生活周邊',   # 巧虎隔尿裙
+}
+
 
 # ── 逐筆排除清單（測試單等確認過的錯誤資料）────────────────────────
 # 條件寫到「日期＋通路＋製編＋數量＋金額」五項全中才排除，避免誤殺真實交易。
@@ -442,6 +454,15 @@ def main(excel_path):
                       f'仍有 {n} 列預購未認列')
                 print('  !! 確認已出貨後，把 recognizeMonth 設為認列月份再重跑')
                 print('  ' + '!' * 68)
+
+    moved = defaultdict(float)
+    for r in actual_rows + preorder_rows:
+        b = BIZ_OVERRIDES.get(r.get('code') or '')
+        if b and r['biz'] != b:
+            moved[(r['code'], r['biz'], b)] += r['amt']
+            r['biz'] = b
+    for (c, b0, b1), a in sorted(moved.items()):
+        print(f'  事業別指定：{c} {b0} → {b1}（{a:,.0f} 元）')
 
     # Build actuals aggregate
     actuals = {m: {'amount': defaultdict(lambda: defaultdict(float)),
