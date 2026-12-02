@@ -680,7 +680,8 @@
   .status.error{color:var(--bad);background:var(--bad-bg);border-color:#FCA5A5}
   .status.success{color:var(--good);background:var(--good-bg);border-color:#86EFAC}
 
-  .legend{font-size:var(--fs-base);color:var(--muted);margin-top:6px}
+  /* 說明文字：寬螢幕一行太長很難讀 → 行寬約 90 字、行距放鬆（2026-12-02 UX） */
+  .legend{font-size:var(--fs-sm);color:var(--muted);margin-top:8px;line-height:1.6;max-width:90ch}
 
   .prevday-month-group{margin-bottom:14px}
   .prevday-month-group.collapsed{margin-bottom:6px}
@@ -3498,9 +3499,11 @@ function getLastDayISO(){
   return last;
 }
 
-function cardRateClass(actual, budget){
+// tp＝累計時間進度 %：有的話依「達成率 ÷ 時間進度」給燈號（≥100 綠、≥90 琥珀、其餘紅），和主儀表板一致（2026-12-02 UX）
+function cardRateClass(actual, budget, tp){
   if(!budget) return 'na';
   const r = actual / budget * 100;
+  if(tp > 0 && tp < 100){ const p = r / tp * 100; return p >= 100 ? 'good' : (p >= 90 ? 'warn' : 'bad'); }
   if(r >= 100) return 'good';
   return 'bad';
 }
@@ -3508,10 +3511,10 @@ function cardRateColorHex(cls){
   return cls === 'good' ? '#16A34A' : cls === 'warn' ? '#D97706' : cls === 'bad' ? '#A32D2D' : 'var(--muted)';
 }
 
-function bcRateCell(actual, budget){
+function bcRateCell(actual, budget, tp){
   if(!budget) return '<td><div class="bc-rate-cell"><span class="bc-rate-num na">-</span></div></td>';
   const r = Math.round(actual / budget * 100);
-  const cls = cardRateClass(actual, budget);
+  const cls = cardRateClass(actual, budget, tp);
   const hex = cardRateColorHex(cls);
   const w = Math.min(100, r);
   return `<td style="padding:0"><div class="bc-rate-cell">
@@ -3524,7 +3527,7 @@ function bcPaceCell(actual, budget, timePacePct){
   if(!budget || !timePacePct) return '<td><div class="bc-rate-cell"><span class="bc-rate-num na">-</span></div></td>';
   const rateR = actual / budget * 100;
   const pace  = Math.round(rateR / timePacePct * 100);
-  const cls   = pace >= 100 ? 'good' : 'bad';
+  const cls   = pace >= 100 ? 'good' : (pace >= 90 ? 'warn' : 'bad');
   const hex   = cardRateColorHex(cls);
   const w     = Math.min(100, Math.round(pace / 200 * 100));
   return `<td style="padding:0"><div class="bc-rate-cell">
@@ -3547,8 +3550,8 @@ function renderOneCard(name, color, subLabel, bizArg, chArg, colDims, colLabel, 
   const cumTP      = getCumTimeProgress(cumMonths);
   const tpPct      = cumTP ? cumTP.pct : 0;
   const pacePct    = tpPct > 0 ? Math.round((cumAct / cumBgt * 100) / tpPct * 100) : 0;
-  const rateClass_ = cumBgt > 0 ? cardRateClass(cumAct, cumBgt) : 'na';
-  const paceClass_ = tpPct > 0 && cumBgt > 0 ? (pacePct >= 100 ? 'good' : 'bad') : 'na';
+  const rateClass_ = cumBgt > 0 ? cardRateClass(cumAct, cumBgt, tpPct) : 'na';
+  const paceClass_ = tpPct > 0 && cumBgt > 0 ? (pacePct >= 100 ? 'good' : (pacePct >= 90 ? 'warn' : 'bad')) : 'na';
   const rateHex    = cardRateColorHex(rateClass_);
   const paceHex    = cardRateColorHex(paceClass_);
   const rateW      = Math.min(100, ratePct);
@@ -3638,8 +3641,8 @@ function renderOneCard(name, color, subLabel, bizArg, chArg, colDims, colLabel, 
 
   // 達成率
   html += `<tr><td style="font-size:var(--fs-base);color:var(--secondary);padding:3px 8px">達成率</td>`;
-  cols.forEach(c => { html += bcRateCell(c.cumA, c.cumB); });
-  html += bcRateCell(cumAct, cumBgt);
+  cols.forEach(c => { html += bcRateCell(c.cumA, c.cumB, tpPct); });
+  html += bcRateCell(cumAct, cumBgt, tpPct);
   html += `</tr>`;
 
   // 時間進度達成
@@ -4656,9 +4659,11 @@ function renderDetailTab(filterType, filterValue){
   const ma = act(biz, ch, m);
   const cb = sumOver(biz, ch, cumMonths, bgt);
   const ca = sumOver(biz, ch, cumMonths, act);
-  document.getElementById(`kpi-${idPrefix}-y`).innerHTML = kpiCardHTML("FY26 年間", "全年（4月〜3月）", yb, ya);
-  document.getElementById(`kpi-${idPrefix}-m`).innerHTML = kpiCardHTML("當月", m, mb, ma, null, null, !hasActualData(m));
-  document.getElementById(`kpi-${idPrefix}-c`).innerHTML = kpiCardHTML("累計", `4月〜${m}（${cumMonths.length}個月）`, cb, ca);
+  // 燈號依時間進度（已過期間目標 ÷ 目標全額），和主儀表板一致（2026-12-02 UX）
+  const fr = (months, full) => { if(isYoY() || !(full > 0)) return null; const be = bgtElapsed(biz, ch, months); return be != null ? be / full : null; };
+  document.getElementById(`kpi-${idPrefix}-y`).innerHTML = kpiCardHTML("FY26 年間", "全年（4月〜3月）", yb, ya, null, null, false, fr(MONTHS, yb));
+  document.getElementById(`kpi-${idPrefix}-m`).innerHTML = kpiCardHTML("當月", m, mb, ma, null, null, !hasActualData(m), fr([m], mb));
+  document.getElementById(`kpi-${idPrefix}-c`).innerHTML = kpiCardHTML("累計", `4月〜${m}（${cumMonths.length}個月）`, cb, ca, null, null, false, fr(cumMonths, cb));
 
   // Monthly trend chart（四大事業は品項複選版なので biz-sku を配線；scope を panel に限定して trend タブとの ID 衝突を回避）
   if(BIZ_LIST_TOTAL.includes(biz) && ch === 'all'){
