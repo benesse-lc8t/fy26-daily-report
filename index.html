@@ -3214,6 +3214,65 @@ const FCST_SCN_COLORS = { low:'#B91C1C', base:'#7C3AED', high:'#15803D', live:'#
 // 第 FCST_MIN_WD 個工作日的資料進來才顯示月末預估（2026-10-29 換月準備）。
 const FCST_MIN_WD = 3;
 
+// 月別推估規則（取代月末倍率當主數字）：日均目標達成率法
+//   達成率 ＝ 指定區間實績 ÷ 同區間日均目標（月目標 ÷ 工作天，只算工作日；週末實績計入）
+//   預估全月 ＝ 目前累積 ＋ 剩餘工作日 × 日均目標 × 達成率
+//   skipDays：需求集中的日子（例：預購累積需求一次進帳）不列入達成率
+//   prior：上個月底的區間一起合併計算；區間下限只用 prior、上限只用本月
+// 2026-12-04 使用者定的 12 月算法：12/1 含小花預購累積需求，不列入；合併 11 月底 11/26〜11/30。
+const FCST_RULES = {
+  '12月': { skipDays:[1], prior:{ month:'11月', from:26, to:30 },
+            label:'12/1 含小花預購累積需求，不列入推估日均' }
+};
+
+// 區間 [from,to] 的實績（不含預購認列）與日均目標合計
+function fcstWindow(month, from, to, biz, ch, skip){
+  const { map } = fcstDailyMap(month, biz, ch);
+  const ym = monthLabelToYM(month);
+  const wd = (STATE.workingDays && ym) ? STATE.workingDays[ym] : null;
+  const mBgt = bgt(biz, ch, month);
+  const dayT = (wd && mBgt > 0) ? mBgt / wd : 0;
+  const y = fyYearOf(month), mo = parseInt(month, 10);
+  let a = 0, t = 0, nWD = 0;
+  for(let dd = from; dd <= to; dd++){
+    if(skip && skip.includes(dd)) continue;
+    a += map[dd] || 0;
+    const iso = dateToISO(new Date(Date.UTC(y, mo-1, dd)));
+    if(isWorkingDay(iso)){ t += dayT; nWD++; }
+  }
+  return { a, t, nWD, from, to };
+}
+
+function fcstRuleScenarios(month, biz, ch, lastDay, dim, cum, budget, totalWD){
+  const rule = FCST_RULES[month];
+  if(!rule || !totalWD || !(budget > 0) || lastDay >= dim) return null;
+  const startCur = Math.max(...rule.skipDays, 0) + 1;
+  if(lastDay < startCur) return null;
+  const cur = fcstWindow(month, startCur, lastDay, biz, ch, rule.skipDays);
+  const pr  = rule.prior ? fcstWindow(rule.prior.month, rule.prior.from, rule.prior.to, biz, ch, null) : null;
+  const dayT = budget / totalWD;
+  const y = fyYearOf(month), mo = parseInt(month, 10);
+  let remWD = 0;
+  for(let dd = lastDay + 1; dd <= dim; dd++){
+    if(isWorkingDay(dateToISO(new Date(Date.UTC(y, mo-1, dd))))) remWD++;
+  }
+  const mk = (key, name, a, t, color) => {
+    if(!(t > 0)) return null;
+    const r = a / t;
+    const est = cum + remWD * dayT * r;
+    return { key, name, achv:r, mult:null, dayRate: dayT * r, est,
+             rate: est / budget * 100, gap: est - budget, color, rule:true };
+  };
+  const out = [];
+  const lo = pr ? mk('rlow', `下限（只用 ${rule.prior.month}底）`, pr.a, pr.t, FCST_SCN_COLORS.low) : null;
+  // 名稱不要含「達成率」：圖表標籤外掛看到這兩個字會在每個點畫百分比
+  const md = mk('rbase', '基準（合併兩段，對日均目標）', cur.a + (pr ? pr.a : 0), cur.t + (pr ? pr.t : 0), FCST_SCN_COLORS.base);
+  const hi = pr ? mk('rhigh', `上限（只用本月 ${mo}/${startCur} 起）`, cur.a, cur.t, FCST_SCN_COLORS.high) : null;
+  for(const s of [lo, md, hi]) if(s) out.push(s);
+  if(!md) return null;
+  return { scenarios: out, main: md, cur, pr, remWD, dayT, rule, startCur };
+}
+
 function fcstBuild(){
   const month = STATE.fcstMonth || STATE.selectedMonth;
   const biz = fcstBizArg(), ch = fcstChArg();
@@ -3254,7 +3313,17 @@ function fcstBuild(){
     sc.gap      = sc.est - budget;
   }
   // 基準情境：本月實測があればそちら、無ければ歷史中位
-  const main = scenarios.find(s=>s.key==='live') || scenarios.find(s=>s.key==='base') || null;
+  let main = scenarios.find(s=>s.key==='live') || scenarios.find(s=>s.key==='base') || null;
+
+  // 月別推估規則（FCST_RULES）：有設定的月份，主數字改用日均目標達成率法
+  const ymR = monthLabelToYM(month);
+  const totalWDR = (STATE.workingDays && ymR) ? STATE.workingDays[ymR] : null;
+  const ruleFc = tooEarly ? null : fcstRuleScenarios(month, biz, ch, lastDay, dim, cum, budget, totalWDR);
+  if(ruleFc){
+    for(const s of scenarios) s.name = `參考・倍率${s.name}`;
+    scenarios.unshift(...ruleFc.scenarios);
+    main = ruleFc.main;
+  }
 
   // 逐日累積
   const rows = [];
@@ -3279,7 +3348,7 @@ function fcstBuild(){
   }
 
   return { month, dim, lastDay, cum, recog, head21, budget, undated, rows,
-           scenarios, main, hist, live, totalWD, tooEarly, empty:false };
+           scenarios, main, hist, live, totalWD, tooEarly, ruleFc, empty:false };
 }
 
 function fcstKpiHTML(d){
@@ -3297,7 +3366,9 @@ function fcstKpiHTML(d){
     <div class="fcst-kpi est">
       <div class="k">月末預估${d.main ? `（${d.main.name}）` : ''}</div>
       <div class="v">${est!=null?fmtAmt(est):'—'}<span class="u">萬</span></div>
-      <div class="s">${d.main?`月末倍率 ${d.main.mult.toFixed(2)}x · 剩餘 ${Math.max(d.dim-d.lastDay,0)} 天 × 日均 ${fmtAmt(d.main.dayRate)} 萬`
+      <div class="s">${d.main?(d.main.rule
+                       ?`日均目標達成率 ${(d.main.achv*100).toFixed(1)}% · 剩餘 ${d.ruleFc.remWD} 個工作日 × 日均 ${fmtAmt(d.main.dayRate)} 萬`
+                       :`月末倍率 ${d.main.mult.toFixed(2)}x · 剩餘 ${Math.max(d.dim-d.lastDay,0)} 天 × 日均 ${fmtAmt(d.main.dayRate)} 萬`)
                      :(d.tooEarly?`月初（已過 ${d.tooEarly.elapsed} 個工作日），第 ${FCST_MIN_WD} 個工作日起推估`:'資料不足，無法推估')}</div>
     </div>
     <div class="fcst-kpi rate">
@@ -3320,13 +3391,16 @@ function fcstScenarioTableHTML(d){
   if(!d.scenarios.length){
     return '<div class="fcst-empty">尚無已完結月份可供推算月末倍率（需至少一個完整月份的實績）。</div>';
   }
-  let h = '<thead><tr><th class="l1">情境</th><th class="l1">月末倍率</th><th class="l1">剩餘日均<br>（萬）</th>'
+  let h = `<thead><tr><th class="l1">情境</th><th class="l1">月末倍率${d.ruleFc?'<br>／日均目標達成率':''}</th><th class="l1">剩餘日均<br>（萬）</th>`
         + `<th class="l1">預估全月<br>（萬）</th><th class="l1">預估達成率</th><th class="l1">對${targetLabel()}差<br>（萬）</th></tr></thead><tbody>`;
   for(const sc of d.scenarios){
-    const trCls = sc.key === 'base' ? ' class="scn-base"' : (sc.key === 'live' ? ' class="scn-live"' : '');
+    const isMain = sc === d.main;
+    const trCls = d.ruleFc
+      ? (isMain ? ' class="scn-base"' : '')
+      : (sc.key === 'base' ? ' class="scn-base"' : (sc.key === 'live' ? ' class="scn-live"' : ''));
     const rCls  = sc.rate == null ? 'na' : (sc.rate >= 100 ? 'good' : 'bad');
-    h += `<tr${trCls}><td class="scn">${sc.name}</td>`
-       + `<td>${sc.mult.toFixed(2)}x</td>`
+    h += `<tr${trCls}><td class="scn">${sc.name}${isMain && d.ruleFc ? '（主數字）' : ''}</td>`
+       + `<td>${sc.rule ? (sc.achv*100).toFixed(1)+'%' : sc.mult.toFixed(2)+'x'}</td>`
        + `<td>${fmtAmt(sc.dayRate)}</td>`
        + `<td>${fmtAmt(sc.est)}</td>`
        + `<td class="rate">${sc.rate!=null?`<span class="rate-badge ${rCls}">${sc.rate.toFixed(1)}%</span>`:'—'}</td>`
@@ -3369,7 +3443,17 @@ function fcstNoteHTML(d){
   let n = `※ <b>月末倍率</b> ＝（22日～月末的日均）÷（1～21日的日均）。已完結月份倍率：${histTxt}${exTxt}。`
         + `<b>預估全月</b> ＝ 目前累積 ＋（1～21日日均 × 倍率）× 剩餘天數；已發生的日子採實際值，只對未到來的天數套用情境，`
         + `比「近 N 日速率 × 剩餘天數」的單純外推更貼近月底衝刺型態。`;
-  if(d.lastDay <= 21){
+  if(d.ruleFc){
+    const f = d.ruleFc, mo = parseInt(d.month, 10);
+    const pct = w => w && w.t > 0 ? (w.a / w.t * 100).toFixed(1) + '%' : '—';
+    n = `※ <b>${d.month}主數字改用「日均目標達成率法」</b>：${f.rule.label}。`
+      + `以 ${mo}/${f.startCur}〜${mo}/${d.lastDay}（${pct(f.cur)}）`
+      + (f.pr ? `與 ${parseInt(f.rule.prior.month,10)}/${f.pr.from}〜${parseInt(f.rule.prior.month,10)}/${f.pr.to}（${f.pr.nWD} 個工作日，含其間週末，${pct(f.pr)}）` : '')
+      + ` 的實績對日均目標，合併 ${(d.main.achv*100).toFixed(1)}%，推算剩餘 ${f.remWD} 個工作日`
+      + `（預估全月 ＝ 目前累積 ＋ 剩餘工作日 × 日均目標 ${fmtAmt(f.dayT)} 萬 × 達成率；`
+      + (f.pr ? `下限只用上月底、上限只用本月` : '') + `）。下方月末倍率情境僅供參考。<br>` + n;
+  }
+  if(d.lastDay <= 21 && !d.ruleFc){
     n += ` <b style="color:var(--bad)">本月尚未過 21 日，1～21日日均為推估值，誤差較大。</b>`;
   }
   if(d.undated > 0){
@@ -3395,10 +3479,14 @@ function fcstRenderChart(d){
       borderDash:[2,3], tension:.1, pointRadius:0, fill:false, order:5 },
   ];
   // 各情境の予測カーブ（最終実績日から月末まで）
-  for(const sc of d.scenarios){
+  // 有月別規則（FCST_RULES）時只畫規則的三條線；規則的日均只加在工作日
+  const chartScn = d.ruleFc ? d.scenarios.filter(s=>s.rule) : d.scenarios;
+  for(const sc of chartScn){
+    let run = d.cum;
     const arr = d.rows.map(r=>{
       if(r.dd < d.lastDay) return null;
       if(r.dd === d.lastDay) return +(d.cum/10000).toFixed(1);
+      if(sc.rule){ if(r.wd) run += sc.dayRate; return +(run/10000).toFixed(1); }
       return +((d.cum + sc.dayRate * (r.dd - d.lastDay))/10000).toFixed(1);
     });
     datasets.push({ label:`預估 · ${sc.name}`, data:arr, borderColor:sc.color,
