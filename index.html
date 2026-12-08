@@ -3218,7 +3218,7 @@ const FCST_MIN_WD = 3;
 //   達成率 ＝ 指定區間實績 ÷ 同區間日均目標（月目標 ÷ 工作天，只算工作日；週末實績計入）
 //   預估全月 ＝ 目前累積 ＋ 剩餘工作日 × 日均目標 × 達成率
 //   skipDays：需求集中的日子（例：預購累積需求一次進帳）不列入達成率
-//   prior：上個月底的區間一起合併計算；區間下限只用 prior、上限只用本月
+//   prior：上個月底的區間一起合併計算；區間兩端分別只用 prior、只用本月
 // 2026-12-04 使用者定的 12 月算法：12/1 含小花預購累積需求，不列入；合併 11 月底 11/26〜11/30。
 const FCST_RULES = {
   '12月': { skipDays:[1], prior:{ month:'11月', from:26, to:30 },
@@ -3264,10 +3264,10 @@ function fcstRuleScenarios(month, biz, ch, lastDay, dim, cum, budget, totalWD){
              rate: est / budget * 100, gap: est - budget, color, rule:true };
   };
   const out = [];
-  const lo = pr ? mk('rlow', `下限（只用 ${rule.prior.month}底）`, pr.a, pr.t, FCST_SCN_COLORS.low) : null;
+  const lo = pr ? mk('rlow', `只用 ${rule.prior.month}底`, pr.a, pr.t, FCST_SCN_COLORS.low) : null;
   // 名稱不要含「達成率」：圖表標籤外掛看到這兩個字會在每個點畫百分比
   const md = mk('rbase', '基準（合併兩段，對日均目標）', cur.a + (pr ? pr.a : 0), cur.t + (pr ? pr.t : 0), FCST_SCN_COLORS.base);
-  const hi = pr ? mk('rhigh', `上限（只用本月 ${mo}/${startCur} 起）`, cur.a, cur.t, FCST_SCN_COLORS.high) : null;
+  const hi = pr ? mk('rhigh', `只用本月 ${mo}/${startCur} 起`, cur.a, cur.t, FCST_SCN_COLORS.high) : null;
   for(const s of [lo, md, hi]) if(s) out.push(s);
   if(!md) return null;
   return { scenarios: out, main: md, cur, pr, remWD, dayT, rule, startCur };
@@ -3451,7 +3451,7 @@ function fcstNoteHTML(d){
       + (f.pr ? `與 ${parseInt(f.rule.prior.month,10)}/${f.pr.from}〜${parseInt(f.rule.prior.month,10)}/${f.pr.to}（${f.pr.nWD} 個工作日，含其間週末，${pct(f.pr)}）` : '')
       + ` 的實績對日均目標，合併 ${(d.main.achv*100).toFixed(1)}%，推算剩餘 ${f.remWD} 個工作日`
       + `（預估全月 ＝ 目前累積 ＋ 剩餘工作日 × 日均目標 ${fmtAmt(f.dayT)} 萬 × 達成率；`
-      + (f.pr ? `下限只用上月底、上限只用本月` : '') + `）。下方月末倍率情境僅供參考。<br>` + n;
+      + (f.pr ? `區間：只用上月底／只用本月` : '') + `）。下方月末倍率情境僅供參考。<br>` + n;
   }
   if(d.lastDay <= 21 && !d.ruleFc){
     n += ` <b style="color:var(--bad)">本月尚未過 21 日，1～21日日均為推估值，誤差較大。</b>`;
