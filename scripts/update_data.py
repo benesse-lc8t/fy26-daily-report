@@ -342,6 +342,15 @@ def main(excel_path):
 
         print(f'  {sheet_name}: {kept} rows kept, {skip_zero} zero-amt skipped')
 
+    # 當天（含）以後的列先不收（2026-12-15）：數位典藏分頁會有當天上午的訂單，
+    # 收進來會讓最後日期跳到今天，推估把今天當成 0 業績的工作日。隔天再進。
+    today = datetime.now().date().isoformat()
+    future = [r for r in actual_rows if r.get('date') and r['date'] >= today and not r.get('preorderId')]
+    if future:
+        actual_rows = [r for r in actual_rows if not (r.get('date') and r['date'] >= today and not r.get('preorderId'))]
+        print(f'  當天以後的列先不收：{len(future)} 列、{sum(r["amt"] for r in future):,.0f} 元'
+              f'（{", ".join(sorted({r["date"] + " " + r["biz"] for r in future}))}）')
+
     # 已結束月份的凍結（2026-12-02 使用者決定）：她可以刪掉結束月份的樞紐或分頁。
     # 某個「當月以前」的月份＋分頁種類在主檔讀不到任何列時，沿用 data.json 既有的列。
     # 還有樞紐的月份照常重讀（月初的取消單仍會反映）；當月讀不到時不凍結，由 check_source 擋下。
