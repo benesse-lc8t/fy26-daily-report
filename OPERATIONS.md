@@ -191,7 +191,7 @@ channels / start / end / recognizeMonth / timeline / note），前端會自動�
   `update_data.py` 只覆寫 actualRows/actuals/holidayInfo/generatedAt，**每日更新不會洗掉期中目標**。
   出新版（如 2610 版）時直接重跑即可。
 - **期末目標**：同一支加 `--final`：`python3 scripts/update_midterm.py <期末目標.xlsx> --final --version 2611`
-  寫入 `finalTarget`（結構同 midTarget），midTarget 不動。2611 版為 2026-12-28 匯入，4〜11 月為實績。
+  寫入 `finalTarget`（結構同 midTarget，另含 `puppet`＝手偶 1〜3 月各管道套數／未稅金額目標，手偶分頁用），midTarget 不動。2611 版為 2026-12-28 匯入，4〜11 月為實績。
   - 通路對應（已用 4~7 月實績逐月驗證，誤差 <200 元）：
     `WEB←shopline-WEB+shopline-生活館`、`EC←蝦皮-生活館+蝦皮-學習館`、`TM←CC+0800`、`KOL`、`經代銷`
   - **舞台劇商售／樂園商售／其他管道不納入** —— 儀表板的實績本來就不含這三個通路，

@@ -129,6 +129,46 @@ def total_of(d):
     return sum(v for biz in d.values() for ch in biz.values() for v in ch.values())
 
 
+# 巧虎手偶的產品級目標（2026-12-28 使用者指定放進手偶分頁）：與 index.html 的 HANDPUPPET_CODES 相同，不含手偶組合包
+PUPPET_CODES = ['2018AC812', '20240FJ00', '20250FXAM', '20260FXAB']
+PUPPET_MONTHS = ['1月', '2月', '3月']
+PUPPET_SHEETS = {'qty': '管道數量', 'amount': '管道銷售額(未稅)'}
+
+
+def parse_puppet(wb):
+    """回傳 {qty|amount: {ch: {month: value}}}；第 3 列是管道名、第 4 列是月份。"""
+    out = {}
+    for kind, sheet in PUPPET_SHEETS.items():
+        rows = list(wb[sheet].iter_rows(values_only=True))
+        chs, months = rows[2], rows[3]
+        # 管道名只寫在每一組的第一欄與小計欄 → 往右沿用
+        cur, owner = None, []
+        for v in chs:
+            cur = str(v).strip() if v not in (None, '') else cur
+            owner.append(cur)
+        res, total, excluded = {}, {}, 0
+        for r in rows[4:]:
+            if str(r[2] or '').strip() not in PUPPET_CODES:
+                continue
+            for j, m in enumerate(months):
+                v = r[j] if j < len(r) else None
+                if m not in PUPPET_MONTHS or not isinstance(v, (int, float)) or not v:
+                    continue
+                if owner[j] == '全體':
+                    total[m] = total.get(m, 0) + v
+                elif owner[j] in SRC_TO_CH:
+                    d = res.setdefault(SRC_TO_CH[owner[j]], {})
+                    d[m] = round(d.get(m, 0) + v, 2)
+                else:
+                    excluded += v
+        for m in PUPPET_MONTHS:
+            s = sum(d.get(m, 0) for d in res.values())
+            if abs(s + 0 - total.get(m, 0)) > 1 and not excluded:
+                raise SystemExit(f'手偶 {sheet} {m}：各管道合計 {s} 和「全體」{total.get(m, 0)} 不一致')
+        out[kind] = res
+    return {'codes': PUPPET_CODES, 'months': PUPPET_MONTHS, **out}
+
+
 def main(path, version=None, final=False):
     print(f'Loading {path} …')
     wb = openpyxl.load_workbook(path, data_only=True, read_only=True)
@@ -174,6 +214,9 @@ def main(path, version=None, final=False):
         'amount': amount,
         'qty': qty,
     }
+    if final:
+        data[key]['puppet'] = parse_puppet(wb)
+        print('  手偶目標：', data[key]['puppet'])
 
     with open(DATA_JSON, 'w', encoding='utf-8') as f:
         json.dump(data, f, ensure_ascii=False, separators=(',', ':'))

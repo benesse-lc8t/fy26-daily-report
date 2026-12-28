@@ -6221,6 +6221,7 @@ function aggregateHandPuppet(codes){
   const data = {
     monthly: {},      // month → {qty, amt}
     byChannel: {},    // ch → {qty, amt}
+    byMonthCh: {},    // month → ch → {qty, amt}（對期末目標用）
     products: {},     // code → {name, qty, amt}
   };
   for(const m of MONTHS) data.monthly[m] = { qty: 0, amt: 0 };
@@ -6237,6 +6238,9 @@ function aggregateHandPuppet(codes){
     if(CHANNEL_LIST.includes(r.ch)){
       data.byChannel[r.ch].qty += r.qty;
       data.byChannel[r.ch].amt += puppetAmt;
+      const mc = (data.byMonthCh[r.month] ??= {});
+      const c = (mc[r.ch] ??= { qty:0, amt:0 });
+      c.qty += r.qty; c.amt += puppetAmt;
     }
     if(!data.products[r.code]){
       const fallback = STATE.master?.products?.[r.code]?.name || '';
@@ -6289,7 +6293,7 @@ function renderHandPuppetTab(){
   html += '<div class="card wide">';
   html += `<h2>巧虎手偶 — 達成狀況 <span class="pill">${codes.size} 商品 / 本月：${m}</span></h2>`;
   html += `<div style="font-size:var(--fs-md);color:var(--secondary);margin:0 0 14px 0;line-height:1.6;padding:12px 16px;background:var(--stripe);border-radius:6px;border-left:3px solid var(--accent)">
-    對象商品：巧虎手偶 <strong>${codes.size}</strong> 個製編（在庫儀表板的 3 個，加上 11/5 上架的新製編）——${HANDPUPPET_CODES.map(c=>`${c} ${HANDPUPPET_NAMES[c]}`).join('、')}。目標僅到事業×通路級別、無產品級目標，故僅顯示實績。<br>
+    對象商品：巧虎手偶 <strong>${codes.size}</strong> 個製編（在庫儀表板的 3 個，加上 11/5 上架的新製編）——${HANDPUPPET_CODES.map(c=>`${c} ${HANDPUPPET_NAMES[c]}`).join('、')}。1〜3 月有期末目標，見下方「期末目標與達成率」；其他月份僅顯示實績。<br>
     <strong>銷售狀態：</strong>${PRODUCT_STATUS.find(s => s.id === 'handpuppet').note}
   </div>`;
   html += '<div class="kpi-grid">';
@@ -6298,6 +6302,8 @@ function renderHandPuppetTab(){
   html += handPuppetKpiCard('累計', `4月〜${m}（${cumMonths.length}個月）`, 'cum', cumQty, cumAmt);
   html += '</div>';
   html += '</div>';
+
+  html += handPuppetTargetCard(data);
 
   // 月別推移（chart + table）
   html += '<div class="card"><h2>巧虎手偶 — 月別推移（實績）</h2>';
@@ -6416,6 +6422,37 @@ function renderHandPuppetTab(){
       },
     },
   });
+}
+
+// 期末目標（data.json finalTarget.puppet，1〜3 月，2026-12-28 使用者指定）：月 × 管道的套數、未稅金額與達成率
+function handPuppetTargetCard(data){
+  const t = STATE.finalTarget?.puppet;
+  if(!t) return '';
+  const chs = CHANNEL_LIST.filter(ch => t.months.some(m => (t.qty[ch]?.[m] || 0) > 0 || (data.byMonthCh[m]?.[ch]?.qty || 0) !== 0));
+  const n = v => Math.round(v).toLocaleString();
+  const pct = (a, b, has) => !has || !(b > 0) ? '<td class="na">—</td>' : `<td>${(a / b * 100).toFixed(1)}%</td>`;
+  const row = (name, tq, ta, aq, aa, has, cls) => `<tr${cls ? ` class="${cls}"` : ''}><td class="dim">${name}</td>`
+    + `<td>${n(tq)}</td>${has ? `<td>${n(aq)}</td>` : '<td class="na">—</td>'}${pct(aq, tq, has)}`
+    + `<td>${n(ta)}</td>${has ? `<td>${n(aa)}</td>` : '<td class="na">—</td>'}${pct(aa, ta, has)}</tr>`;
+  let body = '';
+  for(const m of t.months){
+    const has = hasActualData(m);
+    const s = [0, 0, 0, 0];
+    let lines = '';
+    for(const ch of chs){
+      const a = data.byMonthCh[m]?.[ch] || { qty:0, amt:0 };
+      const v = [t.qty[ch]?.[m] || 0, t.amount[ch]?.[m] || 0, a.qty, a.amt];
+      v.forEach((x, i) => s[i] += x);
+      lines += row(`${m}　${ch}`, ...v, has);
+    }
+    body += lines + row(`${m} 合計`, ...s, has, 'total');
+  }
+  return `<div class="card wide"><h2>巧虎手偶 — 期末目標與達成率 <span class="pill">1〜3 月</span></h2>
+    <div class="scroll-x"><table class="grid"><thead>
+      <tr><th class="l1" rowspan="2">月／管道</th><th class="l1" colspan="3">套數</th><th class="l1" colspan="3">未稅金額（元）</th></tr>
+      <tr><th class="l2">目標</th><th class="l2">實績</th><th class="l2">達成率</th><th class="l2">目標</th><th class="l2">實績</th><th class="l2">達成率</th></tr>
+    </thead><tbody>${body}</tbody></table></div>
+    <div class="kpi-note">※ 不含手偶組合包（例：巧虎雙語點讀圖鑑+巧虎手偶組）。</div></div>`;
 }
 
 function handPuppetKpiCard(label, sub, classKey, qty, amt){
