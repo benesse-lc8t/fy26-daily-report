@@ -6210,6 +6210,31 @@ const HANDPUPPET_NAMES = {
   '20250FXAM': '巧虎手偶+說明信',
   '20260FXAB': '巧虎手偶',
 };
+// 組合包：套組加購 1 隻巧虎手偶（加購價 199 元，未稅 190 元）。2026-12-28 使用者指定納入 1〜3 月期末目標與實績
+const HANDPUPPET_BUNDLES = {   // 清單＝庫存健康度_半自動版.xlsx「有.手偶製編」
+  '20250FXAN': '好情緒EQ+巧虎手偶',
+  '20250FXAP': '寶寶套組+巧虎手偶',
+  '20250FXBH': '巧虎雙語點讀圖鑑+巧虎手偶組',
+  '20250FXBM': '英語初階套組+巧虎手偶組',
+  '20260FXAF': '小花妹妹照顧套組+巧虎手偶',
+  '20260FXAD': '安全禮貌套組+巧虎手偶',
+  '20250FXAR': '語彙智育套組+巧虎手偶',
+  '20250FXBR': '數學套組+巧虎手偶組',
+  '20250FXBS': '聰明左右腦點讀套組+巧虎手偶組',
+  '20250FXBD': '音樂拖把小精靈+巧虎手偶組',
+  '20250FXBN': '拖把小精靈套組+巧虎手偶組',
+  '20250FXBP': '家家酒扮演組+巧虎手偶組',
+  '20250FXAH': '情緒EQ+巧虎手偶遊戲組',
+  '20240FXAP': '寶寶生活好習慣套組A+巧虎手偶互動組+兩用水壺+疊疊杯',
+  '20240FXAC': '巧虎手偶組+甜甜圈組',
+  '20240FXAB': '巧虎手偶組+巧虎牙齒亮晶晶套組',
+  '20251CXAG': '巧虎手偶組+點心分享組',
+  '20251CXAH': '巧虎手偶組+IC時鐘小高手',
+  '20251CXAJ': '巧虎手偶組+IC火車語彙',
+  '20251CXAK': '巧虎手偶組+月齡版',
+  '20251CXAM': '巧虎手偶組+數字小企鵝',
+  '20251CXAN': '巧虎手偶組+家家酒扮演組',
+};
 function getHandPuppetCodes(){
   return new Set(HANDPUPPET_CODES);
 }
@@ -6221,6 +6246,7 @@ function aggregateHandPuppet(codes){
   const data = {
     monthly: {},      // month → {qty, amt}
     byChannel: {},    // ch → {qty, amt}
+    bundle: {},       // month → {qty, amt}：組合包的手偶部分
     byMonthCh: {},    // month → ch → {qty, amt}（對期末目標用）
     products: {},     // code → {name, qty, amt}
   };
@@ -6229,6 +6255,11 @@ function aggregateHandPuppet(codes){
 
   if(!STATE.actualRows) return data;
   for(const r of STATE.actualRows){
+    if(HANDPUPPET_BUNDLES[r.code]){
+      const b = (data.bundle[r.month] ??= { qty:0, amt:0 });
+      b.qty += r.qty; b.amt += r.qty * PUPPET_BUNDLE_PRICE;
+      continue;
+    }
     if(!codes.has(r.code)) continue;
     if(!MONTHS.includes(r.month)) continue;
     // 純手偶商品用實際未稅金額；套組內的手偶部分固定190元（未稅）
@@ -6286,6 +6317,8 @@ function renderHandPuppetTab(){
   const monthQty = data.monthly[m].qty;
   const monthAmt = data.monthly[m].amt;
 
+  const bundleQty = ms => ms.reduce((x, k) => x + (data.bundle[k]?.qty || 0), 0);
+
   // ===== HTML =====
   let html = '';
 
@@ -6297,9 +6330,9 @@ function renderHandPuppetTab(){
     <strong>銷售狀態：</strong>${PRODUCT_STATUS.find(s => s.id === 'handpuppet').note}
   </div>`;
   html += '<div class="kpi-grid">';
-  html += handPuppetKpiCard('FY26 年間', '全年（4月〜3月）', 'year', yearQty, yearAmt);
-  html += handPuppetKpiCard('當月', m, 'month', monthQty, monthAmt);
-  html += handPuppetKpiCard('累計', `4月〜${m}（${cumMonths.length}個月）`, 'cum', cumQty, cumAmt);
+  html += handPuppetKpiCard('FY26 年間', '全年（4月〜3月）', 'year', yearQty, yearAmt, bundleQty(MONTHS));
+  html += handPuppetKpiCard('當月', m, 'month', monthQty, monthAmt, bundleQty([m]));
+  html += handPuppetKpiCard('累計', `4月〜${m}（${cumMonths.length}個月）`, 'cum', cumQty, cumAmt, bundleQty(cumMonths));
   html += '</div>';
   html += '</div>';
 
@@ -6445,6 +6478,11 @@ function handPuppetTargetCard(data){
       v.forEach((x, i) => s[i] += x);
       lines += row(`${m}　${ch}`, ...v, has);
     }
+    const bq = Object.values(t.bundle?.qty || {}).reduce((x, c) => x + (c[m] || 0), 0);
+    const ba = data.bundle[m] || { qty:0, amt:0 };
+    const bv = [bq, bq * PUPPET_BUNDLE_PRICE, ba.qty, ba.amt];
+    bv.forEach((x, i) => s[i] += x);
+    lines += row(`${m}　組合包`, ...bv, has);
     body += lines + row(`${m} 合計`, ...s, has, 'total');
   }
   return `<div class="card wide"><h2>巧虎手偶 — 期末目標與達成率 <span class="pill">1〜3 月</span></h2>
@@ -6452,16 +6490,17 @@ function handPuppetTargetCard(data){
       <tr><th class="l1" rowspan="2">月／管道</th><th class="l1" colspan="3">套數</th><th class="l1" colspan="3">未稅金額（元）</th></tr>
       <tr><th class="l2">目標</th><th class="l2">實績</th><th class="l2">達成率</th><th class="l2">目標</th><th class="l2">實績</th><th class="l2">達成率</th></tr>
     </thead><tbody>${body}</tbody></table></div>
-    <div class="kpi-note">※ 不含手偶組合包（例：巧虎雙語點讀圖鑑+巧虎手偶組）。</div></div>`;
+    <div class="kpi-note">※ 合計含組合包（套組加購 1 隻巧虎手偶，例：巧虎雙語點讀圖鑑+巧虎手偶組）。組合包只計手偶的套數與金額（每隻未稅 ${PUPPET_BUNDLE_PRICE} 元），套組本身的業績在學習商品。上方卡片與月別推移不含組合包。</div></div>`;
 }
 
-function handPuppetKpiCard(label, sub, classKey, qty, amt){
+function handPuppetKpiCard(label, sub, classKey, qty, amt, bundle){
   const aov = qty > 0 ? amt / qty : null;
   return `
     <div class="kpi-card ${classKey}">
       <div class="lbl">${label} <span class="small">${sub}</span></div>
       <div class="row"><span class="k">實績套數</span><span class="v">${Math.floor(qty).toLocaleString()} <span style="font-size:var(--fs-xs);color:var(--muted);font-weight:500">套</span></span></div>
       <div class="row"><span class="k">實績金額</span><span class="v">${(amt/10000).toFixed(1)} <span style="font-size:var(--fs-xs);color:var(--muted);font-weight:500">萬</span></span></div>
+      <div class="row"><span class="k">另有組合包</span><span class="v">${Math.floor(bundle).toLocaleString()} <span style="font-size:var(--fs-xs);color:var(--muted);font-weight:500">套</span></span></div>
       <div class="rate-row">
         <div class="rate-lbl">AOV (1套單價)</div>
         <div class="rate" style="color:var(--accent-dark)">${aov != null ? Math.floor(aov).toLocaleString() + ' 元' : '—'}</div>

@@ -129,16 +129,23 @@ def total_of(d):
     return sum(v for biz in d.values() for ch in biz.values() for v in ch.values())
 
 
-# 巧虎手偶的產品級目標（2026-12-28 使用者指定放進手偶分頁）：與 index.html 的 HANDPUPPET_CODES 相同，不含手偶組合包
+# 巧虎手偶的產品級目標（2026-12-28 使用者指定放進手偶分頁）：與 index.html 的 HANDPUPPET_CODES 相同
 PUPPET_CODES = ['2018AC812', '20240FJ00', '20250FXAM', '20260FXAB']
+# 含 1 隻加購手偶的組合包（2026-12-28 使用者指定一併納入）：只取套數，手偶部分的金額由前端以 190 元（加購價 199 含稅）計
+PUPPET_BUNDLES = [
+    '20250FXAN', '20250FXAP', '20250FXBH', '20250FXBM', '20260FXAF', '20260FXAD',
+    '20250FXAR', '20250FXBR', '20250FXBS', '20250FXBD', '20250FXBN', '20250FXBP',
+    '20250FXAH', '20240FXAP', '20240FXAC', '20240FXAB', '20251CXAG', '20251CXAH',
+    '20251CXAJ', '20251CXAK', '20251CXAM', '20251CXAN',
+]
 PUPPET_MONTHS = ['1月', '2月', '3月']
 PUPPET_SHEETS = {'qty': '管道數量', 'amount': '管道銷售額(未稅)'}
 
 
-def parse_puppet(wb):
+def parse_puppet(wb, codes=PUPPET_CODES, sheets=PUPPET_SHEETS):
     """回傳 {qty|amount: {ch: {month: value}}}；第 3 列是管道名、第 4 列是月份。"""
     out = {}
-    for kind, sheet in PUPPET_SHEETS.items():
+    for kind, sheet in sheets.items():
         rows = list(wb[sheet].iter_rows(values_only=True))
         chs, months = rows[2], rows[3]
         # 管道名只寫在每一組的第一欄與小計欄 → 往右沿用
@@ -148,7 +155,7 @@ def parse_puppet(wb):
             owner.append(cur)
         res, total, excluded = {}, {}, 0
         for r in rows[4:]:
-            if str(r[2] or '').strip() not in PUPPET_CODES:
+            if str(r[2] or '').strip() not in codes:
                 continue
             for j, m in enumerate(months):
                 v = r[j] if j < len(r) else None
@@ -166,7 +173,7 @@ def parse_puppet(wb):
             if abs(s + 0 - total.get(m, 0)) > 1 and not excluded:
                 raise SystemExit(f'手偶 {sheet} {m}：各管道合計 {s} 和「全體」{total.get(m, 0)} 不一致')
         out[kind] = res
-    return {'codes': PUPPET_CODES, 'months': PUPPET_MONTHS, **out}
+    return {'codes': codes, 'months': PUPPET_MONTHS, **out}
 
 
 def main(path, version=None, final=False):
@@ -216,6 +223,8 @@ def main(path, version=None, final=False):
     }
     if final:
         data[key]['puppet'] = parse_puppet(wb)
+        b = parse_puppet(wb, PUPPET_BUNDLES, {'qty': PUPPET_SHEETS['qty']})
+        data[key]['puppet']['bundle'] = {'codes': b['codes'], 'qty': b['qty']}
         print('  手偶目標：', data[key]['puppet'])
 
     with open(DATA_JSON, 'w', encoding='utf-8') as f:
