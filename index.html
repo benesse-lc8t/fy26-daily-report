@@ -98,6 +98,9 @@
   header .month-bar select{background:rgba(255,255,255,.95);color:#0C4A6E;border:none;padding:6px 12px;border-radius:6px;font-size:var(--fs-base);font-weight:600;cursor:pointer;min-width:100px}
   header .compare-toggle{display:inline-flex;background:rgba(255,255,255,.12);padding:3px;border-radius:8px;gap:0}
   header .compare-toggle button{background:transparent;color:rgba(255,255,255,.78);border:none;padding:6px 16px;font-size:var(--fs-base);font-weight:600;cursor:pointer;border-radius:6px;font-family:inherit;letter-spacing:.3px;transition:all .15s}
+  /* 視窗較窄時整組換到下一行，不要把按鈕文字擠成直排 */
+  header{flex-wrap:wrap;row-gap:10px}
+  header .compare-toggle button,header .month-bar label,header .header-actions button{white-space:nowrap}
   header .compare-toggle button.active{background:rgba(255,255,255,.2);color:#fff;box-shadow:0 0 0 1px rgba(255,255,255,.3)}
   header .compare-toggle button:not(.active):hover{color:#fff;background:rgba(255,255,255,.1)}
   header .header-meta{margin-left:auto;display:flex;flex-direction:column;align-items:flex-end;gap:2px}
@@ -861,6 +864,7 @@
   <div class="compare-toggle" id="compare-toggle" role="tablist" aria-label="比較模式">
     <button data-mode="budget" type="button">期初目標</button>
     <button data-mode="mid" class="active" type="button">期中目標</button>
+    <button data-mode="final" type="button">期末目標</button>
     <button data-mode="yoy" type="button">前年比</button>
   </div>
   <div class="header-actions">
@@ -1241,9 +1245,11 @@ const STATE = {
   // 預設基準＝期中目標（使用者 2026-10-06 指示）。期中目標已反映雙語圖鑑停售等
   // 期中修正，是目前對外溝通的主要基準；期初目標改為需要時手動切換。
   // 注意：cmpMode() 在 midTarget 未載入時會自動退回 budget，不會壞掉。
-  compareMode:"mid",      // 'budget'（期初目標）| 'mid'（期中目標）| 'yoy'（前年實績）
+  // 2026-12-28 使用者定：1 月起的預設基準改為期末目標；4〜12 月維持期中目標（autoCompareMode）。
+  compareMode:null,       // null＝依月份自動 | 'budget'（期初目標）| 'mid'（期中目標）| 'final'（期末目標）| 'yoy'（前年實績）
   digiMetric:"amt",       // 數位典藏方案別區塊的指標：'amt'（金額）| 'qty'（件數）
   fy25:null,              // {amount, qty, daily}: FY25 actuals for YoY comparison
+  finalTarget:null,       // 同 midTarget 結構：期末目標（實績至 2611）
   midTarget:null,         // {amount, qty, version, actualMonths, ...}: 期中修正目標
   prevDaySelected:null,   // Set of "YYYY-MM-DD"：「前日業績」タブで選択された日付
   prevDayCollapsed:null,  // Set of monthLabel：「前日業績」タブで折りたたまれている月
@@ -1276,24 +1282,36 @@ const BASIS_FREE_TABS = new Set(["sku","handpuppet","preorder","kol","holiday"])
    三個比較基準：
      budget = 期初目標（data.json 的 budget，年度一開始訂的）
      mid    = 期中目標（data.json 的 midTarget，期中修正版）
+     final  = 期末目標（data.json 的 finalTarget，實績至 2611 的修正版）
      yoy    = 前年實績（data.json 的 fy25）
-   三者結構相同：{amount|qty}[事業][通路][月]，故所有聚合函式共用同一套存取方式。
+   四者結構相同：{amount|qty}[事業][通路][月]，故所有聚合函式共用同一套存取方式。
    所選基準不存在時自動退回 budget，避免整頁空白。                        */
+// 沒有手動選基準時依月份自動：1〜3 月用期末目標，其他月份用期中目標
+const FINAL_TARGET_MONTHS = ['1月','2月','3月'];
+function autoCompareMode(){
+  return (STATE.finalTarget && FINAL_TARGET_MONTHS.includes(STATE.selectedMonth)) ? 'final' : 'mid';
+}
+// 期末目標的對照列：只在 1〜3 月或正在看期末基準時並列，避免 12 月同時出現兩個月末達成率
+function showFinalBase(){
+  return !!STATE.finalTarget && (cmpMode() === 'final' || FINAL_TARGET_MONTHS.includes(STATE.selectedMonth));
+}
 function cmpMode(){
-  const m = STATE.compareMode;
+  const m = STATE.compareMode || autoCompareMode();
+  if(m === 'final' && STATE.finalTarget) return 'final';
   if(m === 'yoy' && STATE.fy25)      return 'yoy';
   if(m === 'mid' && STATE.midTarget) return 'mid';
   return 'budget';
 }
 function cmpSource(){
   const m = cmpMode();
-  return m === 'yoy' ? STATE.fy25 : (m === 'mid' ? STATE.midTarget : STATE.budget);
+  return m === 'yoy' ? STATE.fy25 : (m === 'final' ? STATE.finalTarget : (m === 'mid' ? STATE.midTarget : STATE.budget));
 }
 function isYoY(){ return cmpMode() === 'yoy'; }
 function isMid(){ return cmpMode() === 'mid'; }
-function targetLabel(){ const m=cmpMode(); return m==='yoy' ? '昨年實績' : (m==='mid' ? '期中目標' : '期初目標'); }
-function diffLabel(){   const m=cmpMode(); return m==='yoy' ? '昨年差'   : (m==='mid' ? '期中差'   : '期初差'); }
-function rateLabel(){   const m=cmpMode(); return m==='yoy' ? '前年比'   : (m==='mid' ? '期中達成率' : '期初達成率'); }
+function basisPrefix(){ const m=cmpMode(); return m==='final' ? '期末' : (m==='mid' ? '期中' : '期初'); }
+function targetLabel(){ return isYoY() ? '昨年實績' : basisPrefix() + '目標'; }
+function diffLabel(){   return isYoY() ? '昨年差'   : basisPrefix() + '差'; }
+function rateLabel(){   return isYoY() ? '前年比'   : basisPrefix() + '達成率'; }
 // 達成率表有 10 欄（3 期間 × 3 指標 + 名稱），半寬欄位（約 570px）放不下。
 // 把「期初／期中」前綴包成 span，窄欄時用 CSS 收起成「目標／達成率」。
 // 基準名在頂部切換鈕與表下註解都看得到，不會因此搞不清楚在比哪一個基準。
@@ -1303,8 +1321,8 @@ function thBasisHTML(full, prefix){
     ? `<span class="th-basis">${prefix}</span>${full.slice(prefix.length)}`
     : full;
 }
-function targetLabelTH(){ const m=cmpMode(); return m==='yoy' ? targetLabel() : thBasisHTML(targetLabel(), m==='mid'?'期中':'期初'); }
-function rateLabelTH(){   const m=cmpMode(); return m==='yoy' ? rateLabel()   : thBasisHTML(rateLabel(),   m==='mid'?'期中':'期初'); }
+function targetLabelTH(){ return isYoY() ? targetLabel() : thBasisHTML(targetLabel(), basisPrefix()); }
+function rateLabelTH(){   return isYoY() ? rateLabel()   : thBasisHTML(rateLabel(),   basisPrefix()); }
 
 // 任一基準的金額／套數聚合（不受目前 compareMode 影響），供 KPI 卡三基準並列使用
 function sumFrom(src, kind, biz, ch, months){
@@ -1356,7 +1374,7 @@ function applyBasisFreeNote(tabId){
   if(!BASIS_FREE_TABS.has(tabId)) return;
   const div = document.createElement('div');
   div.className = 'legend basis-free-note';
-  div.innerHTML = '※ 本分頁僅呈現<b>實績／資訊</b>，不隨上方「期初目標／期中目標／前年比」切換而變動。';
+  div.innerHTML = '※ 本分頁僅呈現<b>實績／資訊</b>，不隨上方「期初目標／期中目標／期末目標／前年比」切換而變動。';
   panel.insertBefore(div, panel.firstChild);
 }
 document.getElementById("tabs").addEventListener("click", e=>{
@@ -1369,13 +1387,19 @@ document.querySelector("header .header-actions").addEventListener("click", e=>{
 });
 
 /* ---------- Compare-mode toggle ---------- */
+// 沒有手動選基準時，切換月份會自動換基準（12 月期中 → 1 月期末），按鈕標示要跟著換
+function syncCompareButtons(){
+  document.querySelectorAll("#compare-toggle button").forEach(b=>{
+    b.classList.toggle("active", b.dataset.mode === cmpMode());
+  });
+}
 function applyCompareMode(){
   // ボタンの active 切替
   document.querySelectorAll("#compare-toggle button").forEach(b=>{
-    b.classList.toggle("active", b.dataset.mode === STATE.compareMode);
+    b.classList.toggle("active", b.dataset.mode === cmpMode());
   });
   // YoY モードでは「FY25 にデータが存在しない」タブのみ非表示。loader/converter は常に表示。
-  const yoy = STATE.compareMode === 'yoy';
+  const yoy = cmpMode() === 'yoy';
   document.querySelectorAll(".tab-btn").forEach(b=>{
     if(b.classList.contains("subtle")) return;            // 匯入 / 轉換 は常時表示
     const tabId = b.dataset.tab;
@@ -1395,13 +1419,17 @@ document.getElementById("compare-toggle").addEventListener("click", e=>{
   const btn = e.target.closest("button[data-mode]");
   if(!btn) return;
   const newMode = btn.dataset.mode;
-  if(newMode === STATE.compareMode) return;
+  if(newMode === cmpMode()){ STATE.compareMode = newMode; return; }
   if(newMode === 'yoy' && !STATE.fy25){
     alert('FY25 前年實績資料尚未載入（data.json 無 fy25 鍵）');
     return;
   }
   if(newMode === 'mid' && !STATE.midTarget){
     alert('期中目標資料尚未載入。\n請先執行：python3 scripts/update_midterm.py <期中目標.xlsx>');
+    return;
+  }
+  if(newMode === 'final' && !STATE.finalTarget){
+    alert('期末目標資料尚未載入。');
     return;
   }
   STATE.compareMode = newMode;
@@ -1522,6 +1550,7 @@ function applyDataJSON(data){
   STATE.holidays = data.holidays ? new Set(data.holidays) : null;
   STATE.fy25 = data.fy25 || null;
   STATE.midTarget = data.midTarget || null;
+  STATE.finalTarget = data.finalTarget || null;
   STATE.preorderRows  = data.preorderRows  || [];
   STATE.preorderRules = data.preorderRules || [];
   STATE.preorderLedger = data.preorderLedger || null;
@@ -2519,8 +2548,10 @@ function initMonthSelector(){
   sel.innerHTML = MONTHS.map(m=>`<option value="${m}" ${m===STATE.selectedMonth?"selected":""}>${m}</option>`).join("");
   sel.disabled = false;
   applyMonthTheme(STATE.selectedMonth);
+  syncCompareButtons();
   sel.onchange = e=>{
     STATE.selectedMonth = e.target.value;
+    syncCompareButtons();
     applyMonthTheme(STATE.selectedMonth);
     const t = STATE.activeTab;
     if(t === "main") renderMainTab();
@@ -2579,8 +2610,8 @@ function renderOverallKPIs(){
           + `<b>對時間進度達成率</b>的分母是已過期間的${targetLabel()} ${fmtAmt(be)} 萬`
           + (partial ? `（${partial}）` : '')
           + `，才能看出目前的速度是超前還是落後。`
-          + (isMid() && STATE.midTarget && (STATE.midTarget.actualMonths||[]).length
-              ? ` 期中目標的 ${STATE.midTarget.actualMonths.join('、')} 因製作當時已結算、直接填入實績，達成率必然為 100%。`
+          + (!isYoY() && (cmpSource()?.actualMonths||[]).length
+              ? ` ${targetLabel()}的 ${cmpSource().actualMonths.join('、')} 因製作當時已結算、直接填入實績，達成率必然為 100%。`
               : ''),
     };
   };
@@ -2590,6 +2621,7 @@ function renderOverallKPIs(){
   const mkBases = months => [
     { key:'budget', label:'期初目標', value:sumFrom(STATE.budget,   'amount','all','all',months), active:active==='budget' },
     { key:'mid',    label:'期中目標', value:sumFrom(STATE.midTarget,'amount','all','all',months), active:active==='mid' },
+    ...(showFinalBase() ? [{ key:'final', label:'期末目標', value:sumFrom(STATE.finalTarget,'amount','all','all',months), active:active==='final' }] : []),
     { key:'yoy',    label:'前年同期', value:sumFrom(STATE.fy25,     'amount','all','all',months), active:active==='yoy' },
   ].filter(b => b.value != null);
 
@@ -2981,6 +3013,7 @@ function renderPrevDaySummary(){
   const pdBases = [
     { key:'budget', label:'期初目標', src:STATE.budget },
     { key:'mid',    label:'期中目標', src:STATE.midTarget },
+    ...(showFinalBase() ? [{ key:'final', label:'期末目標', src:STATE.finalTarget }] : []),
     { key:'yoy',    label:'前年同期', src:STATE.fy25 },
   ].filter(b => b.src).map(b => ({
     ...b,
@@ -5786,7 +5819,7 @@ function renderVsTargetTab(){
     const cur = cmpMode();
     const alt = cur === 'mid'
       ? { key:'budget', label:'期初目標', src:STATE.budget }
-      : (cur === 'budget' ? { key:'mid', label:'期中目標', src:STATE.midTarget } : null);
+      : (cur === 'budget' || cur === 'final' ? { key:'mid', label:'期中目標', src:STATE.midTarget } : null);
     if(alt && alt.src && data.latestActualCum != null && data.elapsedWorkDaysAtLatest > 0){
       const ymk = monthLabelToYM(data.month);
       const twd = (STATE.workingDays && ymk) ? STATE.workingDays[ymk] : null;

@@ -104,7 +104,7 @@ def parse_sheet(wb, sheet_name):
     return out, skipped, seen_src
 
 
-def detect_actual_months(mid_amount, data):
+def detect_actual_months(mid_amount, data, tol=200):
     """偵測哪些月份的期中目標＝實績（誤差 < 200 元視為相同）。
 
     只比對期中目標涵蓋的事業別與通路 —— 實績裡可能出現期中檔沒有的事業
@@ -120,7 +120,7 @@ def detect_actual_months(mid_amount, data):
         a = sum(v for b, chs in md['amount'].items() if b in BIZ_KEEP
                 for c, v in chs.items() if c in chs_keep)
         t = sum(chs.get(m, 0) for biz in mid_amount.values() for chs in biz.values())
-        if a > 0 and abs(a - t) < 200:
+        if a > 0 and abs(a - t) < tol:
             hit.append(m)
     return hit
 
@@ -129,7 +129,7 @@ def total_of(d):
     return sum(v for biz in d.values() for ch in biz.values() for v in ch.values())
 
 
-def main(path, version=None):
+def main(path, version=None, final=False):
     print(f'Loading {path} …')
     wb = openpyxl.load_workbook(path, data_only=True, read_only=True)
 
@@ -150,19 +150,21 @@ def main(path, version=None):
     if unexpected:
         print(f'  *** 警告：出現預期外的通路 {unexpected}，請確認對應規則是否需更新 ***')
 
-    with open(DATA_JSON) as f:
+    with open(DATA_JSON, encoding='utf-8') as f:
         data = json.load(f)
 
-    actual_months = detect_actual_months(amount, data)
+    key, label = ('finalTarget', '期末目標') if final else ('midTarget', '期中目標')
+    # 期末檔 8 月有 714 元落差（TM 學習周邊），門檻放寬到 1,000 元
+    actual_months = detect_actual_months(amount, data, 1000 if final else 200)
     if actual_months:
-        print(f'\n  已偵測到「期中目標＝實績」的月份：{"、".join(actual_months)}')
-        print(f'  （這些月份的對期中目標達成率必然是 100.0%）')
+        print(f'\n  已偵測到「{label}＝實績」的月份：{"、".join(actual_months)}')
+        print(f'  （這些月份的對{label}達成率必然是 100.0%）')
 
     if version is None:
         m = re.search(r'(26\d{2})', os.path.basename(path))
         version = m.group(1) if m else 'unknown'
 
-    data['midTarget'] = {
+    data[key] = {
         'version': version,
         'sourceFile': os.path.basename(path),
         'generatedAt': datetime.now(timezone.utc).isoformat(),
@@ -176,7 +178,7 @@ def main(path, version=None):
     with open(DATA_JSON, 'w', encoding='utf-8') as f:
         json.dump(data, f, ensure_ascii=False, separators=(',', ':'))
     size = len(json.dumps(data, ensure_ascii=False)) // 1024
-    print(f'\ndata.json updated ({size} KB) — midTarget 版本 {version}')
+    print(f'\ndata.json updated ({size} KB) — {key} 版本 {version}')
     print('（actualRows / actuals / holidayInfo / generatedAt 完全未動）')
 
 
@@ -187,7 +189,10 @@ if __name__ == '__main__':
         i = args.index('--version')
         ver = args[i + 1]
         del args[i:i + 2]
+    final = '--final' in args      # 期末目標（2026-12-28）：寫入 finalTarget，midTarget 不動
+    if final:
+        args.remove('--final')
     if not args:
         print('Usage: python3 scripts/update_midterm.py <期中目標.xlsx> [--version 2607]')
         sys.exit(1)
-    main(args[0], ver)
+    main(args[0], ver, final)

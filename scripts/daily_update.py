@@ -38,7 +38,7 @@ NODATE_EXPECTED = 11          # 4 月 WEB 數位典藏的真實實績
 RETRO_ROW_LIMIT = 20000       # 回溯調整：單一（日期×通路×事業×製編）超過 ±2 萬就停（使用者 2026-10-22 定）
 RETRO_DAY_LIMIT = 50000       #           單日淨額超過 ±5 萬就停
 UNCHANGED_KEYS = ['version', 'budget', 'master', 'workingDays', 'holidays', 'fy25', 'kolSchedule',
-                  'midTarget', 'preorderRules', 'holidayInfo']
+                  'midTarget', 'finalTarget', 'preorderRules', 'holidayInfo']
 TRAILER = 'Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>'
 
 

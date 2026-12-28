@@ -190,6 +190,8 @@ channels / start / end / recognizeMonth / timeline / note），前端會自動�
   寫入 `data.json` 的 `midTarget`（金額＋套數，事業×通路×月），其餘鍵完全不動。
   `update_data.py` 只覆寫 actualRows/actuals/holidayInfo/generatedAt，**每日更新不會洗掉期中目標**。
   出新版（如 2610 版）時直接重跑即可。
+- **期末目標**：同一支加 `--final`：`python3 scripts/update_midterm.py <期末目標.xlsx> --final --version 2611`
+  寫入 `finalTarget`（結構同 midTarget），midTarget 不動。2611 版為 2026-12-28 匯入，4〜11 月為實績。
   - 通路對應（已用 4~7 月實績逐月驗證，誤差 <200 元）：
     `WEB←shopline-WEB+shopline-生活館`、`EC←蝦皮-生活館+蝦皮-學習館`、`TM←CC+0800`、`KOL`、`經代銷`
   - **舞台劇商售／樂園商售／其他管道不納入** —— 儀表板的實績本來就不含這三個通路，
@@ -231,12 +233,12 @@ channels / start / end / recognizeMonth / timeline / note），前端會自動�
 - 分頁：主儀表板、前日業績、業績卡片、月別推移、週別趨勢、對目標、AOV、TOP20、手偶、停售／預購、
   事業別(學習商品/學習周邊/生活周邊/Mirafeel/數位典藏)、通路別、KOL檔期、國定假日／停班課。
 - 達成率配色規則：**≥100% 綠、<100% 紅**（無黃色）；圖表達成率折線維持紅色、只有數字標籤依此變色。
-- **三個比較基準**（header 切換鈕）：`期初目標`（budget）／`期中目標`（midTarget）／`前年比`（fy25）。
-  **預設為「期中目標」**（2026-10-06 起，`STATE.compareMode = "mid"`）——
+- **四個比較基準**（header 切換鈕）：`期初目標`（budget）／`期中目標`（midTarget）／`期末目標`（finalTarget）／`前年比`（fy25）。
+  **預設依月份**（2026-12-28 起，`autoCompareMode()`）：4〜12 月用期中目標，1〜3 月用期末目標；手動點選後以點選的為準。
   期中目標已反映雙語圖鑑停售等期中修正，是對外溝通的主要基準。
   `cmpMode()` 在 midTarget 未載入時會自動退回 budget，不會壞掉。
   三者結構相同，`bgt()`／`bgtQty()` 依 `cmpMode()` 取源，全站表格與圖表一併切換。
-  主儀表板 3 張 KPI 卡**同時**顯示對三個基準的達成率，目前選中者以底色標示。
+  主儀表板 3 張 KPI 卡**同時**顯示各基準的達成率（期末只在 1〜3 月或選期末時並列），目前選中者以底色標示。
   **分頁可見性**：期初／期中目標模式全 22 個分頁皆可用；前年比模式僅隱藏
   `biz-數位典藏`（`YOY_HIDDEN_TABS`）—— FY25 沒有這個事業，昨年實績恆為 0、
   前年比顯示「—」，留著只會誤導。
