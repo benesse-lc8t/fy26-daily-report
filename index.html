@@ -3259,8 +3259,78 @@ const FCST_RULES = {
             // 2026-12-28 使用者定：月底改用各通路推估（KOL 開團首日高峰不攤到剩餘天數）。資料日到 from 之後才套用。
             //   KOL 以外＝from 起工作日的日均；KOL＝同類檔期第 6〜8 天（kolRef）與 kolFrom 起工作日的日均；
             //   月底 TM 增量＝上月最後工作日 −（之前兩個工作日平均）。信件端 month_end_est.py 同式，兩邊要一起改。
-            byChannel:{ from:21, kolRef:[20,21,22], kolFrom:28, tmBump:{ month:'11月', day:30, base:[26,27] } } }
+            byChannel:{ from:21, kolRef:[20,21,22], kolFrom:28, tmBump:{ month:'11月', day:30, base:[26,27] } } },
+  // 2026-12-31 使用者定的 1 月算法：月初就顯示（初估），有實績後每天修正。信件端 analyze.py 的 month_start() 同式，兩邊要一起改。
+  //   KOL 以外＝前 3 個月每工作日平均（當作 priorDays 天）與本月已過工作日的實績合併 × 剩餘工作日
+  //   KOL＝每個檔期：未開團用過去檔期業績（該 KOL 自己的平均與同事業別全部檔期平均，兩者再平均），開團滿 4 天後用最近 3 天日均
+  '1月': { monthStart:{ months:['10月','11月','12月'], priorDays:5 } }
 };
+
+// 月初推估：回傳三個情境的剩餘金額
+function fcstMonthStart(month, biz, ch, lastDay, remWD, cfg){
+  const y = fyYearOf(month), mo = parseInt(month, 10), dim = daysInFyMonth(month);
+  const iso = d => dateToISO(new Date(Date.UTC(y, mo-1, d)));
+  const last = iso(lastDay), monthEnd = iso(dim);
+  // 前幾個月的工作日與假日分開算，已過的假日才不會重複計入
+  const rates = cfg.months.map(m => {
+    const x = { a:0, n:0, ao:0, no:0 }, mp = fcstDailyMap(m, biz, ch).map;
+    const kp = (ch === 'KOL' || ch === 'all') ? fcstDailyMap(m, biz, 'KOL').map : {};
+    for(let d = 1; d <= daysInFyMonth(m); d++){
+      const v = (mp[d] || 0) - (kp[d] || 0);
+      if(isWorkingDay(dateToISO(new Date(Date.UTC(fyYearOf(m), parseInt(m, 10)-1, d))))){ x.a += v; x.n++; } else { x.ao += v; x.no++; }
+    }
+    return x;
+  }).filter(x => x.n && x.no);
+  if(!rates.length) return null;
+  let elapsed = 0;
+  for(let d = 1; d <= lastDay; d++) if(isWorkingDay(iso(d))) elapsed++;
+  // 本月實績只取工作日（假日與週末的金額已在累積裡，不拿來代表工作日）
+  const all = fcstDailyMap(month, biz, ch).map;
+  const kolM = (ch === 'KOL' || ch === 'all') ? fcstDailyMap(month, biz, 'KOL').map : {};
+  let act = 0;
+  for(let d = 1; d <= lastDay; d++) if(isWorkingDay(iso(d))) act += (all[d] || 0) - (kolM[d] || 0);
+  const blend = r => (r * cfg.priorDays + act) / (cfg.priorDays + elapsed);
+  const mean = a => a.reduce((x, v) => x + v, 0) / a.length;
+  const tot = key => rates.reduce((x, v) => x + v[key], 0);
+  const offDays = dim - lastDay - remWD;
+  const rest = rates.map(x => remWD * blend(x.a / x.n) + offDays * x.ao / x.no);
+  const rw = blend(tot('a') / tot('n')), ro = tot('ao') / tot('no');
+  const non = { low: Math.min(...rest), base: remWD * rw + offDays * ro, high: Math.max(...rest) };
+
+  const kol = { low:0, base:0, high:0 }; const camps = [];
+  if(ch === 'all' || ch === 'KOL'){
+    const rows = (STATE.actualRows || []).filter(r => r.ch === 'KOL' && !r.preorderId && r.date).map(r => ({ biz:r.biz, iso:dateToISO(r.date), amt:r.amt || 0 }));
+    const sum = (b, from, to) => rows.reduce((x, r) => x + (r.biz === b && r.iso >= from && r.iso <= to ? r.amt : 0), 0);
+    const addD = (s, n) => { const t = new Date(s + 'T00:00:00Z'); t.setUTCDate(t.getUTCDate() + n); return dateToISO(t); };
+    const nDays = (a, b) => Math.round((new Date(b + 'T00:00:00Z') - new Date(a + 'T00:00:00Z')) / 864e5) + 1;
+    const sched = STATE.kolSchedule || [];
+    for(const k of sched){
+      if(k.end <= last || k.start > monthEnd || !BIZ_LIST_TOTAL.includes(k.biz) || (biz !== 'all' && k.biz !== biz)) continue;
+      const end = k.end < monthEnd ? k.end : monthEnd;
+      const done = k.start > last ? 0 : nDays(k.start, last);
+      let v;
+      if(done >= 4){
+        const x = sum(k.biz, addD(last, -2), last) / 3 * nDays(addD(last, 1), end);
+        v = { low:x, base:x, high:x };
+      } else {
+        const past = sched.filter(q => q.biz === k.biz && q.end <= last);
+        if(!past.length) continue;
+        const own = past.filter(q => q.kol.trim() === k.kol.trim()).map(q => sum(q.biz, q.start, q.end));
+        const avgAll = mean(past.map(q => sum(q.biz, q.start, q.end)));
+        const c = own.length ? [avgAll, mean(own)] : [avgAll];
+        const got = done ? sum(k.biz, k.start, last) : 0;
+        const share = nDays(k.start, end) / nDays(k.start, k.end);     // 跨到下個月的檔期只算本月的天數
+        const f = t => Math.max(0, t * share - got);
+        v = { low:f(Math.min(...c)), base:f(mean(c)), high:f(Math.max(...c)) };
+      }
+      for(const key of ['low','base','high']) kol[key] += v[key];
+      camps.push({ kol:k.kol, start:k.start, end:k.end, rest:v.base });
+    }
+  }
+  const nn = ch === 'KOL' ? { low:0, base:0, high:0 } : non;
+  return { rw, ro, offDays, kol, camps, elapsed, months: cfg.months,
+           low: nn.low + kol.low, base: nn.base + kol.base, high: nn.high + kol.high };
+}
 
 // 各通路推估：回傳三個情境的剩餘金額
 function fcstByChannel(month, biz, ch, lastDay, remWD, cfg){
@@ -3308,6 +3378,20 @@ function fcstWindow(month, from, to, biz, ch, skip){
 function fcstRuleScenarios(month, biz, ch, lastDay, dim, cum, budget, totalWD){
   const rule = FCST_RULES[month];
   if(!rule || !totalWD || !(budget > 0) || lastDay >= dim) return null;
+  if(rule.monthStart){
+    const y0 = fyYearOf(month), m0 = parseInt(month, 10);
+    let rem = 0;
+    for(let dd = lastDay + 1; dd <= dim; dd++) if(isWorkingDay(dateToISO(new Date(Date.UTC(y0, m0-1, dd))))) rem++;
+    const ms = fcstMonthStart(month, biz, ch, lastDay, rem, rule.monthStart);
+    if(!ms) return null;
+    const dT = budget / totalWD;
+    const mks = (key, name, rest, color) => ({ key, name, mult:null, rule:true, color, est: cum + rest,
+      dayRate: rem ? rest / rem : 0, achv: rem ? rest / rem / dT : 0, rate: (cum + rest) / budget * 100, gap: cum + rest - budget });
+    const nm = ms.elapsed < FCST_MIN_WD ? '初估' : '各通路推估';
+    const main = mks('rbase', nm, ms.base, FCST_SCN_COLORS.base);
+    return { scenarios:[ mks('rlow', '保守', ms.low, FCST_SCN_COLORS.low), main, mks('rhigh', '偏高', ms.high, FCST_SCN_COLORS.high) ],
+             main, remWD: rem, dayT: dT, rule, ms };
+  }
   const startCur = Math.max(...rule.skipDays, 0) + 1;
   if(lastDay < startCur) return null;
   const cur = fcstWindow(month, startCur, lastDay, biz, ch, rule.skipDays);
@@ -3369,16 +3453,22 @@ function fcstBuild(){
   const live = fcstMultiplier(month, biz, ch);
 
   const tp = getTimeProgress(month);
-  const tooEarly = lastDay < dim && tp && tp.elapsed < FCST_MIN_WD ? { elapsed: tp.elapsed } : null;
+  const early = lastDay < dim && tp && tp.elapsed < FCST_MIN_WD;
+  const ymR = monthLabelToYM(month);
+  const totalWDR = (STATE.workingDays && ymR) ? STATE.workingDays[ymR] : null;
+  // 有月初推估規則（monthStart）的月份，月初也顯示；其他月份維持第 FCST_MIN_WD 個工作日起
+  const ruleFc = early && !(FCST_RULES[month] && FCST_RULES[month].monthStart)
+    ? null : fcstRuleScenarios(month, biz, ch, lastDay, dim, cum, budget, totalWDR);
+  const tooEarly = early && !ruleFc ? { elapsed: tp.elapsed } : null;
   const scenarios = [];
-  if(hm.length && !tooEarly){
+  if(hm.length && !early){
     const lo = Math.min(...hm), md = fcstMedian(hm), hi = Math.max(...hm);
     const loM = hist.find(h=>h.mult === lo).month, hiM = hist.find(h=>h.mult === hi).month;
     scenarios.push({ key:'low',  name:`保守（${loM}型）`, mult:lo, color:FCST_SCN_COLORS.low });
     scenarios.push({ key:'base', name:`基準（歷史中位）`, mult:md, color:FCST_SCN_COLORS.base });
     scenarios.push({ key:'high', name:`樂觀（${hiM}型）`, mult:hi, color:FCST_SCN_COLORS.high });
   }
-  if(live && live.mult != null && isFinite(live.mult) && !tooEarly){
+  if(live && live.mult != null && isFinite(live.mult) && !early){
     scenarios.push({ key:'live', name:'本月實測', mult:live.mult, color:FCST_SCN_COLORS.live });
   }
   for(const sc of scenarios){
@@ -3391,9 +3481,6 @@ function fcstBuild(){
   let main = scenarios.find(s=>s.key==='live') || scenarios.find(s=>s.key==='base') || null;
 
   // 月別推估規則（FCST_RULES）：有設定的月份，主數字改用日均目標達成率法
-  const ymR = monthLabelToYM(month);
-  const totalWDR = (STATE.workingDays && ymR) ? STATE.workingDays[ymR] : null;
-  const ruleFc = tooEarly ? null : fcstRuleScenarios(month, biz, ch, lastDay, dim, cum, budget, totalWDR);
   if(ruleFc){
     for(const s of scenarios) s.name = `參考・倍率${s.name}`;
     scenarios.unshift(...ruleFc.scenarios);
@@ -3521,7 +3608,14 @@ function fcstNoteHTML(d){
   if(d.ruleFc){
     const f = d.ruleFc, mo = parseInt(d.month, 10);
     const pct = w => w && w.t > 0 ? (w.a / w.t * 100).toFixed(1) + '%' : '—';
-    if(f.bc){
+    if(f.ms){
+      const x = f.ms, chF = fcstChArg() === 'all' ? '' : fcstChArg(), parts = [];
+      if(chF !== 'KOL') parts.push(`${chF || 'KOL 以外通路'}剩餘 ${f.remWD} 個工作日 × ${fmtAmt(x.rw)} 萬、${x.offDays} 天假日 × ${fmtAmt(x.ro)} 萬（${x.months[0]}〜${x.months[x.months.length-1]}平均${x.elapsed ? `，工作日加上本月已過 ${x.elapsed} 個工作日的實績修正` : ''}）`);
+      if(!chF || chF === 'KOL') parts.push(`KOL 檔期 ${fmtAmt(x.kol.base)} 萬（${x.camps.map(k=>k.kol).join('、') || '本月沒有剩餘檔期'}；用過去檔期業績估計，開團後改看實績）`);
+      n = `※ <b>${d.month}主數字為「${d.main.name}」</b>：預估全月 ＝ 目前累積 ＋ ${parts.join(' ＋ ')}。`
+        + `保守與偏高：${x.months.join('、')}中最低與最高的月份，以及 KOL 過去檔期的較低與較高值。`
+        + (x.elapsed < FCST_MIN_WD ? `月初實績還少，誤差較大，之後每天修正。` : '') + `<br>` + (d.scenarios.some(s=>!s.rule) ? n : '');
+    } else if(f.bc){
       const refTxt = f.rule.byChannel.kolRef, kf = f.rule.byChannel.kolFrom, chF = fcstChArg() === 'all' ? '' : fcstChArg();
       const parts = [];
       if(chF !== 'KOL') parts.push(`${chF || 'KOL 以外通路'}每工作日 ${fmtAmt(f.bc.non)} 萬（${mo}/${f.bc.from} 起工作日日均）`);
